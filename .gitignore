@@ -1,0 +1,5 @@
+/data/
+/downloads/
+*.part
+/dccd
+/dccd.exe
