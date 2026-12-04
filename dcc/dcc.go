@@ -108,11 +108,12 @@ func SafeName(s string) (string, error) {
 	return s, nil
 }
 
-func partPath(dir string, o Offer) string { return filepath.Join(dir, o.Filename+".part") }
+// PartPath is where an in-progress download of o is written.
+func PartPath(dir string, o Offer) string { return filepath.Join(dir, o.Filename+".part") }
 
 // PartSize returns how many bytes of o are already on disk: the resume position.
 func PartSize(dir string, o Offer) int64 {
-	st, err := os.Stat(partPath(dir, o))
+	st, err := os.Stat(PartPath(dir, o))
 	if err != nil {
 		return 0
 	}
@@ -124,7 +125,7 @@ func PartSize(dir string, o Offer) int64 {
 // and is renamed on completion; the final path is returned. The transfer fails
 // if no data arrives for stall, or if the sender exceeds the announced size.
 func Download(ctx context.Context, o Offer, dir string, offset int64, stall time.Duration, progress func(int64)) (string, error) {
-	part := partPath(dir, o)
+	part := PartPath(dir, o)
 	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE, 0o644)
 	if err != nil {
 		return "", err

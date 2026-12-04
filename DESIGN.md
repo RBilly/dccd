@@ -24,8 +24,8 @@ One active request per bot; global parallel limit.
 
 ## Layout
 - `dcc/` DCC parse/transfer/resume (done, tested)
-- `irc/` network manager (done, tested) · `queue.go` scheduler · `store.go` sqlite · `web.go` HTTP/SSE/auth
+- `irc/` network manager (done, tested) · `queue/` scheduler + XDCC flow (done, tested) · `store.go` sqlite · `web.go` HTTP/SSE/auth
 - `cmd/dccd/main.go`, `web/*.html`, Dockerfile, compose.yml
 
 ## Build order
-1. ~~DCC core~~ 2. ~~IRC network manager~~ 3. queue + XDCC flow 4. web UI 5. irc:// handler, auth, TLS, Docker
+1. ~~DCC core~~ 2. ~~IRC network manager~~ 3. ~~queue + XDCC flow~~ 4. web UI 5. irc:// handler, auth, TLS, Docker
