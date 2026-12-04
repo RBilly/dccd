@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -202,13 +203,34 @@ func TestRestoreAndRemove(t *testing.T) {
 	part := filepath.Join(q.Dir, "a.bin.part")
 	os.WriteFile(part, []byte("partial"), 0o644)
 	q.Remove(4)
-	expectSent(t, sent, "net PRIVMSG Bot :XDCC CANCEL")
+	// Cancel for the removed pack, and the freed bot slot goes to the next pack; separate goroutines, any order.
+	if got := map[string]bool{<-sent: true, <-sent: true}; !got["net PRIVMSG Bot :XDCC CANCEL"] || !got["net PRIVMSG Bot :XDCC SEND 3"] {
+		t.Fatalf("after remove sent %v", got)
+	}
 	if _, err := os.Stat(part); !os.IsNotExist(err) {
 		t.Error(".part not deleted on remove")
 	}
-	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 3") // freed bot slot goes to the next pack
 	q.Remove(7)
 	if ids := len(q.List()); ids != 1 {
 		t.Errorf("%d downloads left, want 1", ids)
 	}
+}
+
+func TestOfflineNetworkWaits(t *testing.T) {
+	q, sent := newQueue(t)
+	var up atomic.Bool
+	q.Online = func(string) bool { return up.Load() }
+	d := q.Add("net", "Bot", "", 1)
+	select {
+	case s := <-sent:
+		t.Fatalf("requested while offline: %q", s)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := q.List()[0]; got.State != Queued || got.Attempts != 0 {
+		t.Fatalf("offline download should stay queued without using an attempt: %+v", got)
+	}
+	up.Store(true)
+	q.Kick()
+	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 1")
+	waitState(t, q, d.ID, Requested)
 }

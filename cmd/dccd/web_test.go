@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
-	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,10 +38,13 @@ func TestServerEndToEnd(t *testing.T) {
 	if r := do("GET", "/api/state", ""); r.StatusCode != 401 {
 		t.Fatalf("unauthenticated API: %d", r.StatusCode)
 	}
-	if r, _ := c.PostForm(srv.URL+"/login", url.Values{"password": {"wrong"}}); r.StatusCode != 401 {
+	if r := do("GET", "/some/client/route", ""); r.StatusCode != 200 && r.StatusCode != 503 { // 503 until web/ is built
+		t.Errorf("SPA fallback: %d", r.StatusCode)
+	}
+	if r := do("POST", "/login", `{"Password":"wrong"}`); r.StatusCode != 401 {
 		t.Fatalf("wrong password: %d", r.StatusCode)
 	}
-	if r, _ := c.PostForm(srv.URL+"/login", url.Values{"password": {"hunter2"}}); r.StatusCode != 200 { // redirected to /
+	if r := do("POST", "/login", `{"Password":"hunter2"}`); r.StatusCode != 204 {
 		t.Fatalf("login: %d", r.StatusCode)
 	}
 

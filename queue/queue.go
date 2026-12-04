@@ -71,10 +71,20 @@ type Queue struct {
 	// OnChange receives a copy after every state change and at most once a
 	// second during a transfer. Called with the queue locked: don't call back in.
 	OnChange func(Download)
+	// Online reports whether requests can be sent on a network; nil means always.
+	// Downloads for offline networks stay queued. Call Kick when one comes online.
+	Online func(network string) bool
 
 	mu     sync.Mutex
 	nextID int
 	dls    []*Download
+}
+
+// Kick starts whatever can start now, e.g. after a network (re)connects.
+func (q *Queue) Kick() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.schedule()
 }
 
 // Add queues pack #n from bot. channel, if set, is joined before requesting.
@@ -271,7 +281,7 @@ func (q *Queue) schedule() {
 	}
 	for _, d := range q.dls {
 		key := d.Network + "\x00" + strings.ToLower(d.Bot)
-		if d.State != Queued || busy[key] || running >= q.MaxActive {
+		if d.State != Queued || busy[key] || running >= q.MaxActive || (q.Online != nil && !q.Online(d.Network)) {
 			continue
 		}
 		busy[key] = true

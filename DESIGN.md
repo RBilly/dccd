@@ -3,7 +3,9 @@
 Go single binary in Docker on a NAS; web UI for remote control.
 Single user, password from `DCCD_PASSWORD` (in-memory sessions, SameSite=Strict + Origin check).
 State in one `state.json` (networks, downloads, settings), atomic rewrite, saved every 5s when dirty.
-Web UI: one embedded `index.html`, plain JS + SSE, no framework.
+Web UI: `web/` React + shadcn/ui (radix-nova) + Tailwind + lucide-react, built by Vite into
+`cmd/dccd/ui/dist` and embedded with go:embed. Mobile-first (bottom nav + drawers), follows OS dark mode.
+Build: `cd web && npm ci && npm run build`, then `go build ./cmd/dccd`. Dev: `npm run dev` proxies /api to :8080.
 IRC via `github.com/lrstanley/girc`.
 
 ## Scope v1
@@ -27,7 +29,8 @@ One active request per bot; global parallel limit.
 ## Layout
 - `dcc/` DCC parse/transfer/resume (done, tested)
 - `irc/` network manager · `queue/` scheduler + XDCC flow (all done, tested)
-- `cmd/dccd/` main.go (wiring, state.json), web.go (API, auth, SSE), index.html — done, tested
+- `cmd/dccd/` main.go (wiring, state.json, console log), web.go (API, auth, SSE, SPA serving) — done, tested
+- `web/` React UI (screens: downloads + detail/add drawers, networks + form drawer, console, login)
 - Dockerfile, compose.yml (todo)
 
 ## Build order

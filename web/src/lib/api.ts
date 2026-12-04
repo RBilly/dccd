@@ -1,0 +1,130 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+
+export type State =
+  | "queued" | "requested" | "bot_queued" | "resuming" | "transferring"
+  | "retry_wait" | "done" | "failed" | "cancelled" | "removed"
+
+export interface Download {
+  ID: number
+  Network: string
+  Bot: string
+  Channel: string
+  Pack: number
+  State: State
+  File: string
+  Size: number
+  Received: number
+  Attempts: number
+  Note: string
+  Path: string
+  Created: string
+  Finished: string
+}
+
+export interface Channel { Name: string; Key: string }
+
+export interface Network {
+  Name: string
+  Host: string
+  Port: number
+  TLS: boolean
+  Nick: string
+  SASLUser: string
+  SASLPass: string
+  NickServPass: string
+  Channels: Channel[] | null
+  Disabled: boolean
+  Connected: boolean
+  CurrentNick: string
+}
+
+/** From is "" for what we sent, "*" for server notices, else the sender's nick. */
+export interface LogEntry { Time: string; From: string; To: string; Text: string }
+
+export interface Settings { MaxActive: number; MaxAttempts: number; OfferTimeoutSec: number }
+
+export class Unauthorized extends Error {}
+
+export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+  const r = await fetch(path, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (r.status === 401 && path !== "/login") throw new Unauthorized()
+  if (!r.ok) throw new Error((await r.text()).trim() || r.statusText)
+  return (r.headers.get("Content-Type") ?? "").includes("json") ? r.json() : (undefined as T)
+}
+
+const LOG_LINES = 300
+
+/** Full app state, kept live over SSE. speeds are bytes/s estimated from progress events. */
+export function useDccd() {
+  const [downloads, setDownloads] = useState<Map<number, Download>>(new Map())
+  const [networks, setNetworks] = useState<Network[]>([])
+  const [logs, setLogs] = useState<Record<string, LogEntry[]>>({})
+  const [settings, setSettings] = useState<Settings>({ MaxActive: 3, MaxAttempts: 5, OfferTimeoutSec: 120 })
+  const [speeds, setSpeeds] = useState<Record<number, number>>({})
+  const [authed, setAuthed] = useState<boolean | null>(null)
+  const [live, setLive] = useState(false)
+  const last = useRef<Record<number, { t: number; r: number }>>({})
+
+  const load = useCallback(async () => {
+    try {
+      const s = await api<{ Downloads: Download[]; Networks: Network[]; Logs: Record<string, LogEntry[]>; Settings: Settings }>("GET", "/api/state")
+      setDownloads(new Map(s.Downloads.map(d => [d.ID, d])))
+      setNetworks(s.Networks)
+      setLogs(s.Logs ?? {})
+      setSettings(s.Settings)
+      setAuthed(true)
+    } catch (e) {
+      if (e instanceof Unauthorized) setAuthed(false)
+    }
+  }, [])
+
+  useEffect(() => { load() }, [load])
+
+  useEffect(() => {
+    if (!authed) return
+    const es = new EventSource("/api/events")
+    es.onopen = () => { setLive(true); load() } // full reload covers anything missed while disconnected
+    es.onerror = () => setLive(false)
+    es.onmessage = ev => {
+      const { kind, data } = JSON.parse(ev.data)
+      if (kind === "download") {
+        const d = data as Download
+        trackSpeed(d)
+        setDownloads(prev => {
+          const next = new Map(prev)
+          if (d.State === "removed") next.delete(d.ID)
+          else next.set(d.ID, d)
+          return next
+        })
+      } else if (kind === "log") {
+        const { Network: net, Entry } = data as { Network: string; Entry: LogEntry }
+        setLogs(prev => ({ ...prev, [net]: [...(prev[net] ?? []), Entry].slice(-LOG_LINES) }))
+      } else if (kind === "network") {
+        load()
+      }
+    }
+    return () => es.close()
+  }, [authed, load])
+
+  function trackSpeed(d: Download) {
+    const now = Date.now(), p = last.current[d.ID]
+    if (d.State !== "transferring") {
+      delete last.current[d.ID]
+      setSpeeds(s => { const { [d.ID]: _, ...rest } = s; return rest })
+      return
+    }
+    last.current[d.ID] = { t: now, r: d.Received }
+    if (p && now > p.t && d.Received >= p.r) {
+      const inst = (d.Received - p.r) * 1000 / (now - p.t)
+      setSpeeds(s => ({ ...s, [d.ID]: s[d.ID] ? 0.7 * s[d.ID] + 0.3 * inst : inst }))
+    }
+  }
+
+  return { downloads: [...downloads.values()], networks, logs, settings, speeds, authed, setAuthed, live, reload: load }
+}
+
+export type Dccd = ReturnType<typeof useDccd>

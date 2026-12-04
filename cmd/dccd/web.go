@@ -4,12 +4,15 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	_ "embed"
+
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,20 +23,34 @@ import (
 	"dccd/queue"
 )
 
-//go:embed index.html
-var indexHTML []byte
+// ui/dist is the React app built from web/ (npm run build). ui/README.md
+// keeps the directory embeddable before the first build.
+//
+//go:embed ui
+var uiFS embed.FS
 
-const loginHTML = `<!doctype html><meta name=viewport content="width=device-width">
-<title>dccd login</title><style>body{font:16px system-ui;display:grid;place-items:center;height:90vh;background:#111;color:#eee}
-input,button{font:inherit;padding:.5em;margin:.2em}</style>
-<form method=post action=/login><input type=password name=password placeholder=Password autofocus><button>Log in</button><p>%s</p></form>`
+// spa serves the built web UI; unknown paths get index.html so client-side
+// routes (e.g. /open?url=irc://...) load the app.
+func spa() http.Handler {
+	dist, _ := fs.Sub(uiFS, "ui/dist")
+	if _, err := fs.Stat(dist, "index.html"); err != nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "web UI not built: run `npm ci && npm run build` in web/, then rebuild dccd", http.StatusServiceUnavailable)
+		})
+	}
+	files := http.FileServerFS(dist)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		if st, err := fs.Stat(dist, name); err != nil || st.IsDir() {
+			http.ServeFileFS(w, r, dist, "index.html")
+			return
+		}
+		files.ServeHTTP(w, r)
+	})
+}
 
 func (a *app) routes(password string) http.Handler {
 	m := http.NewServeMux()
-	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(indexHTML)
-	})
 	m.HandleFunc("GET /api/state", a.getState)
 	m.HandleFunc("GET /api/events", a.events)
 	m.HandleFunc("POST /api/downloads", a.addDownloads)
@@ -77,23 +94,18 @@ func (a *app) routes(password string) http.Handler {
 		go a.send(r.PathValue("name"), ircLine(body.Line))
 	})
 
-	authed := a.auth(m)
 	var loginMu sync.Mutex
 	sum := sha256.Sum256([]byte(password))
 	root := http.NewServeMux()
-	root.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, loginHTML, "")
-	})
 	root.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
-		got := sha256.Sum256([]byte(r.FormValue("password")))
+		var body struct{ Password string }
+		json.NewDecoder(r.Body).Decode(&body)
+		got := sha256.Sum256([]byte(body.Password))
 		if subtle.ConstantTimeCompare(got[:], sum[:]) != 1 {
 			loginMu.Lock() // one guess per second, total
 			time.Sleep(time.Second)
 			loginMu.Unlock()
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.WriteHeader(http.StatusUnauthorized)
-			fmt.Fprintf(w, loginHTML, "Wrong password")
+			http.Error(w, "Wrong password", http.StatusUnauthorized)
 			return
 		}
 		b := make([]byte, 32)
@@ -104,7 +116,7 @@ func (a *app) routes(password string) http.Handler {
 		a.mu.Unlock()
 		http.SetCookie(w, &http.Cookie{Name: "dccd", Value: token, Path: "/", MaxAge: 30 * 24 * 3600,
 			HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		w.WriteHeader(http.StatusNoContent)
 	})
 	root.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) {
 		if c, err := r.Cookie("dccd"); err == nil {
@@ -113,9 +125,10 @@ func (a *app) routes(password string) http.Handler {
 			a.mu.Unlock()
 		}
 		http.SetCookie(w, &http.Cookie{Name: "dccd", Path: "/", MaxAge: -1})
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		w.WriteHeader(http.StatusNoContent)
 	})
-	root.Handle("/", authed)
+	root.Handle("/api/", a.auth(m))
+	root.Handle("/", spa()) // static app, no secrets; it shows a login screen on 401
 	return sameOrigin(root)
 }
 
@@ -126,14 +139,11 @@ func (a *app) auth(next http.Handler) http.Handler {
 		a.mu.Lock()
 		ok := err == nil && a.sessions[c.Value]
 		a.mu.Unlock()
-		switch {
-		case ok:
-			next.ServeHTTP(w, r)
-		case strings.HasPrefix(r.URL.Path, "/api/"):
+		if !ok {
 			http.Error(w, "login required", http.StatusUnauthorized)
-		default:
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
 		}
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -165,12 +175,12 @@ func (a *app) getState(w http.ResponseWriter, r *http.Request) {
 			nets[i].Connected, nets[i].CurrentNick = true, c.GetNick()
 		}
 	}
-	logs := map[string][]string{}
+	logs := map[string][]logEntry{}
 	for k, v := range a.logs {
 		logs[k] = slices.Clone(v)
 	}
 	a.mu.Unlock()
-	writeJSON(w, map[string]any{"Downloads": a.q.List(), "Networks": nets, "Logs": logs})
+	writeJSON(w, map[string]any{"Downloads": a.q.List(), "Networks": nets, "Logs": logs, "Settings": a.settings})
 }
 
 func (a *app) events(w http.ResponseWriter, r *http.Request) {
@@ -250,7 +260,11 @@ func (a *app) putNetwork(w http.ResponseWriter, r *http.Request) {
 		a.networks = append(a.networks, n)
 	}
 	a.mu.Unlock()
-	a.irc.Start(n) // (re)connects with the new settings
+	if n.Disabled {
+		a.irc.Stop(n.Name)
+	} else {
+		a.irc.Start(n) // (re)connects with the new settings
+	}
 	a.dirty.Store(true)
 	a.hub.publish("network", n.Name)
 }

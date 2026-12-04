@@ -3,3 +3,5 @@
 *.part
 /dccd
 /dccd.exe
+/cmd/dccd/ui/dist/
+node_modules/

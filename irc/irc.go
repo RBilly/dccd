@@ -22,6 +22,7 @@ type Network struct {
 	SASLPass     string
 	NickServPass string // IDENTIFY on connect when set
 	Channels     []Channel
+	Disabled     bool // ignored by Manager; callers don't Start disabled networks
 }
 
 // Manager is ready to use as a zero value. OnEvent, if set, sees every event

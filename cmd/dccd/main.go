@@ -44,6 +44,14 @@ type state struct {
 
 const logLines = 300
 
+// logEntry is one console line. From is "" for what we sent and "*" for
+// server/client notices; otherwise it's the nick that sent Text to us.
+type logEntry struct {
+	Time     time.Time
+	From, To string
+	Text     string
+}
+
 type app struct {
 	path  string
 	q     *queue.Queue
@@ -54,7 +62,7 @@ type app struct {
 	mu       sync.Mutex // guards the fields below
 	settings settings
 	networks []irc.Network
-	logs     map[string][]string
+	logs     map[string][]logEntry
 	sessions map[string]bool
 }
 
@@ -99,7 +107,7 @@ func newApp(dataDir, dlDir string) (*app, error) {
 			return nil, err
 		}
 	}
-	a := &app{path: filepath.Join(dataDir, "state.json"), logs: map[string][]string{}, sessions: map[string]bool{}}
+	a := &app{path: filepath.Join(dataDir, "state.json"), logs: map[string][]logEntry{}, sessions: map[string]bool{}}
 	st, err := load(a.path)
 	if err != nil {
 		return nil, fmt.Errorf("loading %s: %w", a.path, err)
@@ -112,6 +120,10 @@ func newApp(dataDir, dlDir string) (*app, error) {
 		Stall:        time.Duration(s.StallSec) * time.Second,
 		RetryBase:    time.Duration(s.RetryBaseSec) * time.Second,
 		Send:         a.send,
+		Online: func(network string) bool {
+			c := a.irc.Client(network)
+			return c != nil && c.IsConnected()
+		},
 		OnChange: func(d queue.Download) {
 			a.dirty.Store(true)
 			a.hub.publish("download", d)
@@ -120,7 +132,9 @@ func newApp(dataDir, dlDir string) (*app, error) {
 	a.irc = &irc.Manager{OnEvent: a.onIRC}
 	a.q.Restore(st.Downloads)
 	for _, n := range a.networks {
-		a.irc.Start(n)
+		if !n.Disabled {
+			a.irc.Start(n)
+		}
 	}
 	return a, nil
 }
@@ -182,7 +196,24 @@ func (a *app) send(network string, lines ...string) {
 	}
 	if err := c.Cmd.SendRaw(lines...); err != nil {
 		log.Printf("%s: %v", network, err)
+		return
 	}
+	for _, l := range lines {
+		e := logEntry{Text: strings.ReplaceAll(l, "\x01", "")} // CTCP markers
+		if strings.HasPrefix(e.Text, "PRIVMSG ") {
+			e.To, e.Text, _ = strings.Cut(e.Text[len("PRIVMSG "):], " :")
+		}
+		a.addLog(network, e)
+	}
+}
+
+func (a *app) addLog(network string, e logEntry) {
+	e.Time = time.Now()
+	a.mu.Lock()
+	l := append(a.logs[network], e)
+	a.logs[network] = l[max(0, len(l)-logLines):]
+	a.mu.Unlock()
+	a.hub.publish("log", map[string]any{"Network": network, "Entry": e})
 }
 
 func (a *app) onIRC(network string, e girc.Event) {
@@ -190,17 +221,18 @@ func (a *app) onIRC(network string, e girc.Event) {
 		a.q.Incoming(network, e.Source.Name, e.Last())
 	}
 	switch e.Command {
-	case girc.CONNECTED, girc.DISCONNECTED:
+	case girc.CONNECTED:
+		a.q.Kick() // downloads held back while the network was down can go now
+		a.hub.publish("network", network)
+	case girc.DISCONNECTED:
 		a.hub.publish("network", network)
 	}
 	// ponytail: channel chatter is left out of the console so busy channels can't flood it.
-	if line, ok := e.Pretty(); ok && !e.IsFromChannel() {
-		line = time.Now().Format("15:04:05 ") + line
-		a.mu.Lock()
-		l := append(a.logs[network], line)
-		a.logs[network] = l[max(0, len(l)-logLines):]
-		a.mu.Unlock()
-		a.hub.publish("log", map[string]string{"network": network, "line": line})
+	switch line, ok := e.Pretty(); {
+	case e.IsFromUser():
+		a.addLog(network, logEntry{From: e.Source.Name, To: e.Params[0], Text: strings.Trim(e.Last(), "\x01")})
+	case ok && !e.IsFromChannel():
+		a.addLog(network, logEntry{From: "*", Text: line})
 	}
 }
 
