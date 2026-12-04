@@ -1,0 +1,95 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestServerEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	a, err := newApp(filepath.Join(dir, "data"), filepath.Join(dir, "dl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(a.routes("hunter2"))
+	defer srv.Close()
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+
+	do := func(method, path, body string, hdr ...string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+
+	if r := do("GET", "/api/state", ""); r.StatusCode != 401 {
+		t.Fatalf("unauthenticated API: %d", r.StatusCode)
+	}
+	if r, _ := c.PostForm(srv.URL+"/login", url.Values{"password": {"wrong"}}); r.StatusCode != 401 {
+		t.Fatalf("wrong password: %d", r.StatusCode)
+	}
+	if r, _ := c.PostForm(srv.URL+"/login", url.Values{"password": {"hunter2"}}); r.StatusCode != 200 { // redirected to /
+		t.Fatalf("login: %d", r.StatusCode)
+	}
+
+	// Port 1 on localhost refuses connections; the network just keeps retrying.
+	if r := do("PUT", "/api/networks/test", `{"Host":"127.0.0.1","Port":1,"Nick":"me","Channels":[{"Name":"#c"}]}`); r.StatusCode != 200 {
+		t.Fatalf("put network: %d", r.StatusCode)
+	}
+	if r := do("PUT", "/api/networks/bad", `{"Host":"","Nick":"me"}`); r.StatusCode != 400 {
+		t.Errorf("invalid network accepted: %d", r.StatusCode)
+	}
+	if r := do("POST", "/api/downloads", `{"Network":"test","Lines":"/msg Bot xdcc send #1\nnonsense\n/msg Bot xdcc send #2"}`); r.StatusCode != 200 {
+		t.Fatalf("add downloads: %d", r.StatusCode)
+	}
+	if r := do("POST", "/api/downloads/1/cancel", "", "Origin", "https://evil.example"); r.StatusCode != 403 {
+		t.Errorf("cross-origin write allowed: %d", r.StatusCode)
+	}
+	if r := do("POST", "/api/downloads/2/remove", ""); r.StatusCode != 200 {
+		t.Errorf("remove: %d", r.StatusCode)
+	}
+
+	// Restart from the saved file: network and remaining download survive.
+	a.save()
+	a.irc.Stop("test")
+	b, err := newApp(filepath.Join(dir, "data"), filepath.Join(dir, "dl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.irc.Stop("test")
+	ds := b.q.List()
+	if len(b.networks) != 1 || b.networks[0].Channels[0].Name != "#c" || len(ds) != 1 || ds[0].Pack != 1 || ds[0].Bot != "Bot" {
+		got, _ := json.Marshal(map[string]any{"nets": b.networks, "dls": ds})
+		t.Fatalf("state after restart: %s", got)
+	}
+	if b.settings.MaxActive != 3 {
+		t.Errorf("default settings not applied: %+v", b.settings)
+	}
+}
+
+func TestIrcLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"/msg Bot xdcc send #5": "PRIVMSG Bot :xdcc send #5",
+		"/join #chan key":       "JOIN #chan key",
+		"PRIVMSG x :raw":        "PRIVMSG x :raw",
+		"/msg a b\r\nQUIT":      "PRIVMSG a :bQUIT", // no smuggled second command
+	} {
+		if got := ircLine(in); got != want {
+			t.Errorf("ircLine(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

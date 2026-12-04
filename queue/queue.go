@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +29,7 @@ const (
 	Done         State = "done"
 	Failed       State = "failed"
 	Cancelled    State = "cancelled"
+	Removed      State = "removed" // only ever seen by OnChange
 )
 
 type Download struct {
@@ -109,12 +111,51 @@ func (q *Queue) List() []Download {
 	return out
 }
 
+// Restore loads downloads saved from a previous run. Anything that was in
+// flight is requeued and will resume from its .part file.
+func (q *Queue) Restore(ds []Download) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, d := range ds {
+		if d.active() || d.State == RetryWait {
+			d.State, d.Attempts = Queued, 0
+		}
+		q.nextID = max(q.nextID, d.ID)
+		q.dls = append(q.dls, &d)
+	}
+	q.schedule()
+}
+
+// Remove forgets a download, cancelling it first. Unfinished ones also lose
+// their .part file; finished files are left alone.
+func (q *Queue) Remove(id int) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	d := q.find(id)
+	if d == nil {
+		return
+	}
+	q.cancel(d)
+	if d.State != Done && d.File != "" {
+		// ponytail: on Windows this can lose the race with the closing transfer; the .part then stays.
+		os.Remove(dcc.PartPath(q.Dir, dcc.Offer{Filename: d.File}))
+	}
+	q.dls = slices.DeleteFunc(q.dls, func(x *Download) bool { return x == d })
+	d.State = Removed
+	q.changed(d)
+}
+
 // Cancel stops a download, asking the bot to drop us if it already knows us.
 func (q *Queue) Cancel(id int) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	d := q.find(id)
-	if d == nil || d.State == Done || d.State == Failed || d.State == Cancelled {
+	if d := q.find(id); d != nil {
+		q.cancel(d)
+	}
+}
+
+func (q *Queue) cancel(d *Download) {
+	if d.State == Done || d.State == Failed || d.State == Cancelled {
 		return
 	}
 	switch d.State {

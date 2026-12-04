@@ -1,0 +1,267 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"dccd/irc"
+	"dccd/queue"
+)
+
+//go:embed index.html
+var indexHTML []byte
+
+const loginHTML = `<!doctype html><meta name=viewport content="width=device-width">
+<title>dccd login</title><style>body{font:16px system-ui;display:grid;place-items:center;height:90vh;background:#111;color:#eee}
+input,button{font:inherit;padding:.5em;margin:.2em}</style>
+<form method=post action=/login><input type=password name=password placeholder=Password autofocus><button>Log in</button><p>%s</p></form>`
+
+func (a *app) routes(password string) http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(indexHTML)
+	})
+	m.HandleFunc("GET /api/state", a.getState)
+	m.HandleFunc("GET /api/events", a.events)
+	m.HandleFunc("POST /api/downloads", a.addDownloads)
+	m.HandleFunc("POST /api/downloads/clear", func(w http.ResponseWriter, r *http.Request) {
+		for _, d := range a.q.List() {
+			if d.State == queue.Done {
+				a.q.Remove(d.ID)
+			}
+		}
+	})
+	m.HandleFunc("POST /api/downloads/{id}/{action}", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.PathValue("id"))
+		switch r.PathValue("action") {
+		case "cancel":
+			a.q.Cancel(id)
+		case "retry":
+			a.q.Retry(id)
+		case "remove":
+			a.q.Remove(id)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	m.HandleFunc("PUT /api/networks/{name}", a.putNetwork)
+	m.HandleFunc("DELETE /api/networks/{name}", func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		a.mu.Lock()
+		a.networks = slices.DeleteFunc(a.networks, func(n irc.Network) bool { return n.Name == name })
+		delete(a.logs, name)
+		a.mu.Unlock()
+		a.irc.Stop(name)
+		a.dirty.Store(true)
+		a.hub.publish("network", name)
+	})
+	m.HandleFunc("POST /api/networks/{name}/command", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Line string }
+		if json.NewDecoder(r.Body).Decode(&body) != nil || ircLine(body.Line) == "" {
+			http.Error(w, "empty command", http.StatusBadRequest)
+			return
+		}
+		go a.send(r.PathValue("name"), ircLine(body.Line))
+	})
+
+	authed := a.auth(m)
+	var loginMu sync.Mutex
+	sum := sha256.Sum256([]byte(password))
+	root := http.NewServeMux()
+	root.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, loginHTML, "")
+	})
+	root.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
+		got := sha256.Sum256([]byte(r.FormValue("password")))
+		if subtle.ConstantTimeCompare(got[:], sum[:]) != 1 {
+			loginMu.Lock() // one guess per second, total
+			time.Sleep(time.Second)
+			loginMu.Unlock()
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusUnauthorized)
+			fmt.Fprintf(w, loginHTML, "Wrong password")
+			return
+		}
+		b := make([]byte, 32)
+		rand.Read(b)
+		token := hex.EncodeToString(b)
+		a.mu.Lock()
+		a.sessions[token] = true
+		a.mu.Unlock()
+		http.SetCookie(w, &http.Cookie{Name: "dccd", Value: token, Path: "/", MaxAge: 30 * 24 * 3600,
+			HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	})
+	root.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie("dccd"); err == nil {
+			a.mu.Lock()
+			delete(a.sessions, c.Value)
+			a.mu.Unlock()
+		}
+		http.SetCookie(w, &http.Cookie{Name: "dccd", Path: "/", MaxAge: -1})
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+	})
+	root.Handle("/", authed)
+	return sameOrigin(root)
+}
+
+// auth lets through requests carrying a session cookie from /login.
+func (a *app) auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie("dccd")
+		a.mu.Lock()
+		ok := err == nil && a.sessions[c.Value]
+		a.mu.Unlock()
+		switch {
+		case ok:
+			next.ServeHTTP(w, r)
+		case strings.HasPrefix(r.URL.Path, "/api/"):
+			http.Error(w, "login required", http.StatusUnauthorized)
+		default:
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+		}
+	})
+}
+
+// sameOrigin rejects cross-site writes (CSRF), on top of the SameSite=Strict cookie.
+func sameOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if o := r.Header.Get("Origin"); r.Method != http.MethodGet && o != "" {
+			if u, err := url.Parse(o); err != nil || u.Host != r.Host {
+				http.Error(w, "cross-origin request refused", http.StatusForbidden)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type networkView struct {
+	irc.Network
+	Connected   bool
+	CurrentNick string // may differ from Nick after a collision
+}
+
+func (a *app) getState(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	nets := make([]networkView, len(a.networks))
+	for i, n := range a.networks {
+		nets[i] = networkView{Network: n}
+		if c := a.irc.Client(n.Name); c != nil && c.IsConnected() {
+			nets[i].Connected, nets[i].CurrentNick = true, c.GetNick()
+		}
+	}
+	logs := map[string][]string{}
+	for k, v := range a.logs {
+		logs[k] = slices.Clone(v)
+	}
+	a.mu.Unlock()
+	writeJSON(w, map[string]any{"Downloads": a.q.List(), "Networks": nets, "Logs": logs})
+}
+
+func (a *app) events(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	rc := http.NewResponseController(w)
+	c := a.hub.subscribe()
+	defer a.hub.unsubscribe(c)
+	keepalive := time.NewTicker(30 * time.Second)
+	defer keepalive.Stop()
+	fmt.Fprint(w, ": hi\n\n")
+	rc.Flush()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case b := <-c:
+			fmt.Fprintf(w, "data: %s\n\n", b)
+		case <-keepalive.C: // keeps proxies from timing the stream out
+			fmt.Fprint(w, ": ping\n\n")
+		}
+		if rc.Flush() != nil {
+			return
+		}
+	}
+}
+
+// addDownloads takes pasted "/msg Bot xdcc send #12" lines, one per line.
+func (a *app) addDownloads(w http.ResponseWriter, r *http.Request) {
+	var body struct{ Network, Channel, Lines string }
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if !a.hasNetwork(body.Network) {
+		http.Error(w, "unknown network "+body.Network, http.StatusBadRequest)
+		return
+	}
+	var errs []string
+	added := 0
+	for _, line := range strings.Split(body.Lines, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		bot, pack, err := queue.ParseRequest(line)
+		if err != nil {
+			errs = append(errs, err.Error())
+			continue
+		}
+		a.q.Add(body.Network, bot, strings.TrimSpace(body.Channel), pack)
+		added++
+	}
+	writeJSON(w, map[string]any{"Added": added, "Errors": errs})
+}
+
+func (a *app) putNetwork(w http.ResponseWriter, r *http.Request) {
+	var n irc.Network
+	if err := json.NewDecoder(r.Body).Decode(&n); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	n.Name = r.PathValue("name")
+	if n.Port == 0 {
+		n.Port = 6667
+		if n.TLS {
+			n.Port = 6697
+		}
+	}
+	if n.Name == "" || n.Host == "" || n.Nick == "" || n.Port < 1 || n.Port > 65535 {
+		http.Error(w, "name, host, nick and a valid port are required", http.StatusBadRequest)
+		return
+	}
+	a.mu.Lock()
+	if i := slices.IndexFunc(a.networks, func(x irc.Network) bool { return x.Name == n.Name }); i >= 0 {
+		a.networks[i] = n
+	} else {
+		a.networks = append(a.networks, n)
+	}
+	a.mu.Unlock()
+	a.irc.Start(n) // (re)connects with the new settings
+	a.dirty.Store(true)
+	a.hub.publish("network", n.Name)
+}
+
+func (a *app) hasNetwork(name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.ContainsFunc(a.networks, func(n irc.Network) bool { return n.Name == name })
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}

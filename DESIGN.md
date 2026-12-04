@@ -1,7 +1,9 @@
 # dccd — headless DCC/XDCC download manager
 
-Go single binary in Docker on a NAS; web UI (html/template + htmx + SSE) for remote control.
-Single user, password (bcrypt hash in `DCCD_PASSWORD_HASH`). SQLite (`modernc.org/sqlite`, no cgo).
+Go single binary in Docker on a NAS; web UI for remote control.
+Single user, password from `DCCD_PASSWORD` (in-memory sessions, SameSite=Strict + Origin check).
+State in one `state.json` (networks, downloads, settings), atomic rewrite, saved every 5s when dirty.
+Web UI: one embedded `index.html`, plain JS + SSE, no framework.
 IRC via `github.com/lrstanley/girc`.
 
 ## Scope v1
@@ -13,9 +15,9 @@ IRC via `github.com/lrstanley/girc`.
 - Out of v1: passive DCC, post-processing, packlist search, multi-user.
 
 ## Security rules
-- Auto-accept only offers matching a pending request (network + bot nick). Others → approval list.
+- Auto-accept only offers matching a pending request (network + bot nick). Others are dropped and logged (approval list: later).
 - Filenames via `dcc.SafeName`; writes confined to download dir; `.part` then rename, never overwrite.
-- Reject transfers exceeding announced size / free disk.
+- Reject transfers exceeding announced size. (No free-disk precheck: a full disk fails the transfer, .part kept.)
 
 ## Download states
 queued → requested → (bot_queued) → offered → (resuming) → transferring → done
@@ -24,8 +26,9 @@ One active request per bot; global parallel limit.
 
 ## Layout
 - `dcc/` DCC parse/transfer/resume (done, tested)
-- `irc/` network manager (done, tested) · `queue/` scheduler + XDCC flow (done, tested) · `store.go` sqlite · `web.go` HTTP/SSE/auth
-- `cmd/dccd/main.go`, `web/*.html`, Dockerfile, compose.yml
+- `irc/` network manager · `queue/` scheduler + XDCC flow (all done, tested)
+- `cmd/dccd/` main.go (wiring, state.json), web.go (API, auth, SSE), index.html — done, tested
+- Dockerfile, compose.yml (todo)
 
 ## Build order
-1. ~~DCC core~~ 2. ~~IRC network manager~~ 3. ~~queue + XDCC flow~~ 4. web UI 5. irc:// handler, auth, TLS, Docker
+1. ~~DCC core~~ 2. ~~IRC network manager~~ 3. ~~queue + XDCC flow~~ 4. ~~state + web UI + auth~~ 5. irc:// handler, TLS, Docker

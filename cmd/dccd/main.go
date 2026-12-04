@@ -1,0 +1,258 @@
+// Command dccd is a headless XDCC download manager with a web UI.
+//
+// Environment: DCCD_PASSWORD (required), DCCD_ADDR (:8080),
+// DCCD_DATA (./data, holds state.json), DCCD_DOWNLOADS (./downloads).
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/lrstanley/girc"
+
+	"dccd/irc"
+	"dccd/queue"
+)
+
+type settings struct {
+	MaxActive       int
+	MaxAttempts     int
+	OfferTimeoutSec int
+	StallSec        int
+	RetryBaseSec    int
+}
+
+// state is everything persisted to state.json.
+type state struct {
+	Settings  settings
+	Networks  []irc.Network
+	Downloads []queue.Download
+}
+
+const logLines = 300
+
+type app struct {
+	path  string
+	q     *queue.Queue
+	irc   *irc.Manager
+	hub   hub
+	dirty atomic.Bool
+
+	mu       sync.Mutex // guards the fields below
+	settings settings
+	networks []irc.Network
+	logs     map[string][]string
+	sessions map[string]bool
+}
+
+func main() {
+	password := os.Getenv("DCCD_PASSWORD")
+	if password == "" {
+		log.Fatal("DCCD_PASSWORD must be set")
+	}
+	a, err := newApp(env("DCCD_DATA", "data"), env("DCCD_DOWNLOADS", "downloads"))
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		for range time.Tick(5 * time.Second) {
+			if a.dirty.Swap(false) {
+				a.save()
+			}
+		}
+	}()
+
+	srv := &http.Server{Addr: env("DCCD_ADDR", ":8080"), Handler: a.routes(password)}
+	go func() {
+		log.Printf("dccd listening on %s", srv.Addr)
+		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal(err)
+		}
+	}()
+	<-ctx.Done()
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	srv.Shutdown(shutdown)
+	a.save()
+}
+
+// newApp loads dataDir/state.json and starts the queue and IRC networks.
+func newApp(dataDir, dlDir string) (*app, error) {
+	for _, d := range []string{dataDir, dlDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return nil, err
+		}
+	}
+	a := &app{path: filepath.Join(dataDir, "state.json"), logs: map[string][]string{}, sessions: map[string]bool{}}
+	st, err := load(a.path)
+	if err != nil {
+		return nil, fmt.Errorf("loading %s: %w", a.path, err)
+	}
+	a.settings, a.networks = st.Settings, st.Networks
+	s := st.Settings
+	a.q = &queue.Queue{
+		Dir: dlDir, MaxActive: s.MaxActive, MaxAttempts: s.MaxAttempts,
+		OfferTimeout: time.Duration(s.OfferTimeoutSec) * time.Second,
+		Stall:        time.Duration(s.StallSec) * time.Second,
+		RetryBase:    time.Duration(s.RetryBaseSec) * time.Second,
+		Send:         a.send,
+		OnChange: func(d queue.Download) {
+			a.dirty.Store(true)
+			a.hub.publish("download", d)
+		},
+	}
+	a.irc = &irc.Manager{OnEvent: a.onIRC}
+	a.q.Restore(st.Downloads)
+	for _, n := range a.networks {
+		a.irc.Start(n)
+	}
+	return a, nil
+}
+
+func env(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func load(path string) (state, error) {
+	st := state{}
+	b, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return st, err
+	}
+	if err == nil {
+		if err := json.Unmarshal(b, &st); err != nil {
+			return st, err
+		}
+	}
+	s := &st.Settings
+	for _, f := range []struct {
+		v   *int
+		def int
+	}{{&s.MaxActive, 3}, {&s.MaxAttempts, 5}, {&s.OfferTimeoutSec, 120}, {&s.StallSec, 120}, {&s.RetryBaseSec, 30}} {
+		if *f.v <= 0 {
+			*f.v = f.def
+		}
+	}
+	return st, nil
+}
+
+// save writes state.json atomically so a crash mid-write can't lose the queue.
+func (a *app) save() {
+	a.mu.Lock()
+	st := state{Settings: a.settings, Networks: a.networks, Downloads: a.q.List()}
+	b, err := json.MarshalIndent(st, "", "  ")
+	a.mu.Unlock()
+	if err == nil {
+		tmp := a.path + ".tmp"
+		if err = os.WriteFile(tmp, b, 0o600); err == nil {
+			err = os.Rename(tmp, a.path)
+		}
+	}
+	if err != nil {
+		log.Printf("saving state: %v", err)
+		a.dirty.Store(true) // try again next tick
+	}
+}
+
+// send is the queue's way out to IRC.
+func (a *app) send(network string, lines ...string) {
+	c := a.irc.Client(network)
+	if c == nil || !c.IsConnected() {
+		log.Printf("%s not connected, dropped: %q", network, lines) // the queue's timeout retries
+		return
+	}
+	if err := c.Cmd.SendRaw(lines...); err != nil {
+		log.Printf("%s: %v", network, err)
+	}
+}
+
+func (a *app) onIRC(network string, e girc.Event) {
+	if e.IsFromUser() {
+		a.q.Incoming(network, e.Source.Name, e.Last())
+	}
+	switch e.Command {
+	case girc.CONNECTED, girc.DISCONNECTED:
+		a.hub.publish("network", network)
+	}
+	// ponytail: channel chatter is left out of the console so busy channels can't flood it.
+	if line, ok := e.Pretty(); ok && !e.IsFromChannel() {
+		line = time.Now().Format("15:04:05 ") + line
+		a.mu.Lock()
+		l := append(a.logs[network], line)
+		a.logs[network] = l[max(0, len(l)-logLines):]
+		a.mu.Unlock()
+		a.hub.publish("log", map[string]string{"network": network, "line": line})
+	}
+}
+
+// ircLine turns console input into a raw IRC line: "/msg bot hi" -> "PRIVMSG bot :hi",
+// "/join #c" -> "JOIN #c"; anything without a leading slash is sent raw.
+func ircLine(s string) string {
+	s = strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(s))
+	if !strings.HasPrefix(s, "/") {
+		return s
+	}
+	cmd, rest, _ := strings.Cut(s[1:], " ")
+	if strings.EqualFold(cmd, "msg") {
+		target, text, _ := strings.Cut(rest, " ")
+		return "PRIVMSG " + target + " :" + text
+	}
+	return strings.TrimSpace(strings.ToUpper(cmd) + " " + rest)
+}
+
+// hub fans events out to every open /api/events stream.
+type hub struct {
+	mu   sync.Mutex
+	subs map[chan []byte]bool
+}
+
+func (h *hub) publish(kind string, v any) {
+	b, err := json.Marshal(map[string]any{"kind": kind, "data": v})
+	if err != nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.subs {
+		select {
+		case c <- b:
+		default: // slow client: it reloads full state when it reconnects
+		}
+	}
+}
+
+func (h *hub) subscribe() chan []byte {
+	c := make(chan []byte, 256)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.subs == nil {
+		h.subs = map[chan []byte]bool{}
+	}
+	h.subs[c] = true
+	return c
+}
+
+func (h *hub) unsubscribe(c chan []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.subs, c)
+}

@@ -187,3 +187,28 @@ func TestParseRequest(t *testing.T) {
 		t.Error("expected error")
 	}
 }
+
+func TestRestoreAndRemove(t *testing.T) {
+	q, sent := newQueue(t)
+	q.Restore([]Download{
+		{ID: 4, Network: "net", Bot: "Bot", Pack: 1, State: Transferring, File: "a.bin", Attempts: 2},
+		{ID: 7, Network: "net", Bot: "Other", Pack: 2, State: Done, Path: "x"},
+	})
+	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 1") // interrupted transfer is requested again
+	if d := q.Add("net", "Bot", "", 3); d.ID != 8 {
+		t.Errorf("new ID %d after restore, want 8", d.ID)
+	}
+
+	part := filepath.Join(q.Dir, "a.bin.part")
+	os.WriteFile(part, []byte("partial"), 0o644)
+	q.Remove(4)
+	expectSent(t, sent, "net PRIVMSG Bot :XDCC CANCEL")
+	if _, err := os.Stat(part); !os.IsNotExist(err) {
+		t.Error(".part not deleted on remove")
+	}
+	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 3") // freed bot slot goes to the next pack
+	q.Remove(7)
+	if ids := len(q.List()); ids != 1 {
+		t.Errorf("%d downloads left, want 1", ids)
+	}
+}
