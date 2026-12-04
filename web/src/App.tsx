@@ -1,8 +1,10 @@
 import { useState } from "react"
-import { Download as DownloadIcon, Server, Terminal } from "lucide-react"
+import { ArrowDownToLine, Download as DownloadIcon, LogOut, Server, Terminal } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { Toaster } from "@/components/ui/sonner"
-import { useDccd } from "@/lib/api"
+import { api, useDccd, type Dccd } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { act } from "@/components/common"
 import { Login } from "@/components/login"
 import { DownloadsScreen } from "@/components/downloads"
 import { NetworksScreen } from "@/components/networks"
@@ -18,31 +20,31 @@ export default function App() {
   if (s.authed === null) return null
   if (!s.authed) return <><Login onLogin={s.reload} /><Toaster position="top-center" /></>
 
-  const netTrouble = s.networks.some(n => !n.Disabled && !n.Connected)
   const tabs = [
     { id: "downloads", label: "Downloads", icon: DownloadIcon },
-    { id: "networks", label: "Networks", icon: Server, dot: netTrouble },
+    { id: "networks", label: "Networks", icon: Server, dot: s.networks.some(n => !n.Disabled && !n.Connected) },
     { id: "console", label: "Console", icon: Terminal },
   ] as const
+  const logout = () => act(api("POST", "/logout")).then(() => s.setAuthed(false))
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-2xl flex-col">
-      <main className="flex-1 pb-20">
-        {screen === "downloads" && <DownloadsScreen s={s} />}
+    <div className="mx-auto flex min-h-dvh max-w-2xl flex-col lg:max-w-none lg:flex-row">
+      <Sidebar s={s} tabs={tabs} screen={screen} setScreen={setScreen} logout={logout}
+        openConsole={n => { setConsoleNet(n); setScreen("console") }} />
+
+      <main className="min-w-0 flex-1 pb-20 lg:pb-0">
+        {screen === "downloads" && <DownloadsScreen s={s} logout={logout} />}
         {screen === "networks" && <NetworksScreen s={s} openConsole={n => { setConsoleNet(n); setScreen("console") }} />}
         {screen === "console" && <ConsoleScreen s={s} network={consoleNet} setNetwork={setConsoleNet} />}
       </main>
 
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+      {/* phone: bottom bar */}
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
         <div className="mx-auto grid h-16 max-w-2xl grid-cols-3">
           {tabs.map(t => (
-            <button
-              key={t.id}
-              onClick={() => setScreen(t.id)}
-              aria-current={screen === t.id ? "page" : undefined}
+            <button key={t.id} onClick={() => setScreen(t.id)} aria-current={screen === t.id ? "page" : undefined}
               className={cn("flex flex-col items-center justify-center gap-1 text-[11px]",
-                screen === t.id ? "font-medium text-foreground" : "text-muted-foreground")}
-            >
+                screen === t.id ? "font-medium text-foreground" : "text-muted-foreground")}>
               <span className="relative">
                 <t.icon className="size-5" />
                 {"dot" in t && t.dot && <span className="absolute -top-0.5 -right-1 size-2 rounded-full bg-destructive ring-2 ring-background" />}
@@ -54,5 +56,47 @@ export default function App() {
       </nav>
       <Toaster position="top-center" />
     </div>
+  )
+}
+
+/** Desktop navigation: screens, network status at a glance, logout. */
+function Sidebar({ s, tabs, screen, setScreen, logout, openConsole }: {
+  s: Dccd
+  tabs: readonly { id: Screen; label: string; icon: React.ComponentType<{ className?: string }>; dot?: boolean }[]
+  screen: Screen
+  setScreen: (s: Screen) => void
+  logout: () => void
+  openConsole: (network: string) => void
+}) {
+  return (
+    <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r bg-muted/30 p-3 lg:flex">
+      <div className="flex items-center gap-2 px-2 py-3">
+        <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground"><ArrowDownToLine className="size-4" /></div>
+        <span className="font-semibold tracking-tight">dccd</span>
+        <span className={cn("ml-auto size-2 rounded-full", s.live ? "bg-emerald-500" : "bg-amber-500")} title={s.live ? "Live" : "Reconnecting"} />
+      </div>
+      <nav className="mt-2 space-y-0.5">
+        {tabs.map(t => (
+          <button key={t.id} onClick={() => setScreen(t.id)} aria-current={screen === t.id ? "page" : undefined}
+            className={cn("flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-sm",
+              screen === t.id ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:bg-background/60 hover:text-foreground")}>
+            <t.icon className="size-4" />{t.label}
+            {t.id === "downloads" && <span className="ml-auto text-xs tabular-nums">{s.downloads.filter(d => d.State === "transferring").length || ""}</span>}
+          </button>
+        ))}
+      </nav>
+      <div className="mt-6 px-2.5 text-xs font-medium text-muted-foreground">Networks</div>
+      <div className="mt-1 space-y-0.5">
+        {s.networks.map(n => (
+          <button key={n.Name} onClick={() => openConsole(n.Name)} title={`Open ${n.Name} in the console`}
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-muted-foreground hover:bg-background/60 hover:text-foreground">
+            <span className={cn("size-2 rounded-full", n.Disabled ? "bg-muted-foreground/40" : n.Connected ? "bg-emerald-500" : "bg-destructive")} />
+            <span className="truncate">{n.Name}</span>
+            <span className="ml-auto text-xs">{n.Disabled ? "off" : n.Connected ? "" : "connecting"}</span>
+          </button>
+        ))}
+      </div>
+      <Button variant="ghost" className="mt-auto justify-start text-muted-foreground" onClick={logout}><LogOut />Log out</Button>
+    </aside>
   )
 }

@@ -36,9 +36,11 @@ export interface Network {
   Disabled: boolean
   Connected: boolean
   CurrentNick: string
+  Joined: string[] | null
 }
 
-/** From is "" for what we sent, "*" for server notices, else the sender's nick. */
+/** From is "" for what we sent, "*" for server notices, else the sender's nick.
+ *  Logs are keyed "network" (server + private) or "network #channel". */
 export interface LogEntry { Time: string; From: string; To: string; Text: string }
 
 export interface Settings { MaxActive: number; MaxAttempts: number; OfferTimeoutSec: number }
@@ -101,7 +103,7 @@ export function useDccd() {
           return next
         })
       } else if (kind === "log") {
-        const { Network: net, Entry } = data as { Network: string; Entry: LogEntry }
+        const { Key: net, Entry } = data as { Key: string; Entry: LogEntry }
         setLogs(prev => ({ ...prev, [net]: [...(prev[net] ?? []), Entry].slice(-LOG_LINES) }))
       } else if (kind === "network") {
         load()

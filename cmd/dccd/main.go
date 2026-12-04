@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -194,6 +195,14 @@ func (a *app) send(network string, lines ...string) {
 		log.Printf("%s not connected, dropped: %q", network, lines) // the queue's timeout retries
 		return
 	}
+	// The queue joins a download's channel before each request; skip it if we're already there.
+	lines = slices.DeleteFunc(lines, func(l string) bool {
+		ch, ok := strings.CutPrefix(l, "JOIN ")
+		return ok && !strings.Contains(ch, " ") && c.IsInChannel(ch)
+	})
+	if len(lines) == 0 {
+		return
+	}
 	if err := c.Cmd.SendRaw(lines...); err != nil {
 		log.Printf("%s: %v", network, err)
 		return
@@ -207,18 +216,29 @@ func (a *app) send(network string, lines ...string) {
 	}
 }
 
+// logKey picks the history an entry belongs to: "network" for server notices
+// and private messages, "network #channel" for each channel. Separate
+// histories keep a busy channel from pushing bot replies out.
+func logKey(network, to string) string {
+	if girc.IsValidChannel(to) {
+		return network + " " + strings.ToLower(to)
+	}
+	return network
+}
+
 func (a *app) addLog(network string, e logEntry) {
 	e.Time = time.Now()
+	key := logKey(network, e.To)
 	a.mu.Lock()
-	l := append(a.logs[network], e)
-	a.logs[network] = l[max(0, len(l)-logLines):]
+	l := append(a.logs[key], e)
+	a.logs[key] = l[max(0, len(l)-logLines):]
 	a.mu.Unlock()
-	a.hub.publish("log", map[string]any{"Network": network, "Entry": e})
+	a.hub.publish("log", map[string]any{"Key": key, "Entry": e})
 }
 
 func (a *app) onIRC(network string, e girc.Event) {
 	if e.IsFromUser() {
-		a.q.Incoming(network, e.Source.Name, e.Last())
+		a.q.Incoming(network, e.Source.Name, girc.StripRaw(e.Last())) // no colors/bold/CTCP markers
 	}
 	switch e.Command {
 	case girc.CONNECTED:
@@ -226,13 +246,23 @@ func (a *app) onIRC(network string, e girc.Event) {
 		a.hub.publish("network", network)
 	case girc.DISCONNECTED:
 		a.hub.publish("network", network)
+	case girc.JOIN, girc.PART, girc.KICK: // our channel list may have changed
+		if c := a.irc.Client(network); c != nil && e.Source != nil && strings.EqualFold(e.Source.Name, c.GetNick()) {
+			a.hub.publish("network", network)
+		}
 	}
-	// ponytail: channel chatter is left out of the console so busy channels can't flood it.
 	switch line, ok := e.Pretty(); {
-	case e.IsFromUser():
-		a.addLog(network, logEntry{From: e.Source.Name, To: e.Params[0], Text: strings.Trim(e.Last(), "\x01")})
-	case ok && !e.IsFromChannel():
-		a.addLog(network, logEntry{From: "*", Text: line})
+	case e.IsFromUser() || e.IsFromChannel():
+		a.addLog(network, logEntry{From: e.Source.Name, To: e.Params[0], Text: girc.StripRaw(e.Last())})
+	case ok:
+		to := "" // joins, parts, modes and topics belong to their channel
+		if len(e.Params) > 0 && girc.IsValidChannel(e.Params[0]) {
+			to = e.Params[0]
+		}
+		if to == "" && (e.Command == girc.QUIT || e.Command == girc.NICK) {
+			return // other users quitting/renaming: noise from every shared channel
+		}
+		a.addLog(network, logEntry{From: "*", To: to, Text: line})
 	}
 }
 

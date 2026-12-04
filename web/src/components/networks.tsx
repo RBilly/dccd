@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react"
 import { Hash, Link, Lock, Pencil, Plus, Server, ServerOff, Terminal, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
+import { DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
+import { Sheet } from "./sheet"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
@@ -12,11 +13,11 @@ import { act, ScreenHeader, useConfirm } from "./common"
 
 const blank: Network = {
   Name: "", Host: "", Port: 6697, TLS: true, Nick: "", SASLUser: "", SASLPass: "", NickServPass: "",
-  Channels: [], Disabled: false, Connected: false, CurrentNick: "",
+  Channels: [], Disabled: false, Connected: false, CurrentNick: "", Joined: null,
 }
 
 const save = (n: Network) => {
-  const { Name, Connected: _c, CurrentNick: _n, ...body } = n
+  const { Name, Connected: _c, CurrentNick: _n, Joined: _j, ...body } = n
   return api("PUT", `/api/networks/${encodeURIComponent(Name)}`, body)
 }
 
@@ -29,7 +30,7 @@ export function NetworksScreen({ s, openConsole }: { s: Dccd; openConsole: (netw
         <Button variant="outline" onClick={() => setEditing(blank)}><Plus />Add</Button>
       </ScreenHeader>
 
-      <div className="space-y-3 px-4">
+      <div className="grid gap-3 px-4 lg:grid-cols-2 lg:px-6">
         {s.networks.map(n => {
           const status = n.Disabled ? "Off" : n.Connected ? `Connected as ${n.CurrentNick}` : "Connecting…"
           const tone = n.Disabled ? "bg-muted-foreground" : n.Connected ? "bg-emerald-500" : "bg-destructive"
@@ -69,14 +70,14 @@ export function NetworksScreen({ s, openConsole }: { s: Dccd; openConsole: (netw
         })}
 
         {!s.networks.length && (
-          <div className="flex flex-col items-center gap-3 py-12 text-center text-sm text-muted-foreground">
+          <div className="flex flex-col items-center gap-3 py-12 text-center text-sm text-muted-foreground lg:col-span-2">
             <Server className="size-6" />
             No networks yet. Add the IRC network your bots are on.
             <Button onClick={() => setEditing(blank)}><Plus />Add network</Button>
           </div>
         )}
 
-        <div className="flex gap-3 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+        <div className="flex gap-3 rounded-xl border border-dashed p-4 text-sm text-muted-foreground lg:col-span-2">
           <Link className="mt-0.5 size-4 shrink-0" />
           <span>Opening an <span className="font-mono text-xs">irc://</span> link in your browser adds its network and joins its channel.</span>
         </div>
@@ -116,14 +117,13 @@ function NetworkForm({ s, network, onClose }: { s: Dccd; network: Network | null
   )
 
   return (
-    <Drawer open={!!network} onOpenChange={o => !o && onClose()}>
-      <DrawerContent>
-        <form onSubmit={submit} className="mx-auto w-full max-w-2xl overflow-y-auto">
+    <Sheet open={!!network} onOpenChange={o => !o && onClose()}>
+        <form onSubmit={submit}>
           <DrawerHeader>
             <DrawerTitle>{isNew ? "Add network" : `Edit ${network?.Name}`}</DrawerTitle>
             <DrawerDescription>Saving reconnects with the new settings.</DrawerDescription>
           </DrawerHeader>
-          <div className="space-y-3 px-4">
+          <div className="grid gap-3 px-4 lg:grid-cols-2 lg:px-6">
             {isNew && (
               <div className="space-y-1.5">
                 <Label htmlFor="net-name">Name</Label>
@@ -164,7 +164,6 @@ function NetworkForm({ s, network, onClose }: { s: Dccd; network: Network | null
             )}
           </DrawerFooter>
         </form>
-      </DrawerContent>
-    </Drawer>
+    </Sheet>
   )
 }

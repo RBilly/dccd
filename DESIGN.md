@@ -30,7 +30,9 @@ One active request per bot; global parallel limit.
 - `dcc/` DCC parse/transfer/resume (done, tested)
 - `irc/` network manager · `queue/` scheduler + XDCC flow (all done, tested)
 - `cmd/dccd/` main.go (wiring, state.json, console log), web.go (API, auth, SSE, SPA serving) — done, tested
-- `web/` React UI (screens: downloads + detail/add drawers, networks + form drawer, console, login)
+- `web/` React UI (screens: downloads + detail/add drawers, networks + form drawer, console, login).
+  Desktop (lg ≥1024px): sidebar, list + detail panel, drawers from the right.
+  Console: per-target view (network / channel / user); channel logs kept separately, 300 lines each, memory only.
 - Dockerfile, compose.yml (todo)
 
 ## Build order

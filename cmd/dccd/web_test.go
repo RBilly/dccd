@@ -95,3 +95,16 @@ func TestIrcLine(t *testing.T) {
 		}
 	}
 }
+
+func TestLogKey(t *testing.T) {
+	for _, c := range [][3]string{
+		{"net", "", "net"},                            // server notice
+		{"net", "Bot|01", "net"},                      // private message
+		{"net", "#Zombie-Warez", "net #zombie-warez"}, // channel, case-folded
+		{"net", "&local", "net &local"},
+	} {
+		if got := logKey(c[0], c[1]); got != c[2] {
+			t.Errorf("logKey(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+}

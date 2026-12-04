@@ -17,7 +17,7 @@ export async function act(p: Promise<unknown>, ok?: string): Promise<boolean> {
 
 export function ScreenHeader({ title, children }: { title: string; children?: React.ReactNode }) {
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between gap-2 bg-background/95 px-4 pt-[max(env(safe-area-inset-top),0.75rem)] pb-3 backdrop-blur">
+    <header className="sticky top-0 z-30 flex items-center justify-between gap-2 bg-background/95 px-4 pt-[max(env(safe-area-inset-top),0.75rem)] pb-3 backdrop-blur lg:px-6 lg:pt-6">
       <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
       <div className="flex items-center gap-1">{children}</div>
     </header>

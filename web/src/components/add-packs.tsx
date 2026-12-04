@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react"
 import { CircleCheck, CircleX, ListPlus } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
+import { DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
+import { Sheet } from "./sheet"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -49,9 +50,7 @@ export function AddPacks({ s, open, onOpenChange, initialNetwork, initialChannel
   }
 
   return (
-    <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent>
-        <div className="mx-auto w-full max-w-2xl overflow-y-auto">
+    <Sheet open={open} onOpenChange={onOpenChange}>
           <DrawerHeader>
             <DrawerTitle>Add packs</DrawerTitle>
             <DrawerDescription>Paste the request lines from a pack list, one per line.</DrawerDescription>
@@ -109,8 +108,6 @@ export function AddPacks({ s, open, onOpenChange, initialNetwork, initialChannel
               <ListPlus />{good ? `Queue ${good} pack${good === 1 ? "" : "s"}` : "Nothing to queue yet"}
             </Button>
           </DrawerFooter>
-        </div>
-      </DrawerContent>
-    </Drawer>
+    </Sheet>
   )
 }

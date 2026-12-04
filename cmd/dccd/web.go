@@ -79,7 +79,11 @@ func (a *app) routes(password string) http.Handler {
 		name := r.PathValue("name")
 		a.mu.Lock()
 		a.networks = slices.DeleteFunc(a.networks, func(n irc.Network) bool { return n.Name == name })
-		delete(a.logs, name)
+		for k := range a.logs {
+			if k == name || strings.HasPrefix(k, name+" ") {
+				delete(a.logs, k)
+			}
+		}
 		a.mu.Unlock()
 		a.irc.Stop(name)
 		a.dirty.Store(true)
@@ -163,7 +167,8 @@ func sameOrigin(next http.Handler) http.Handler {
 type networkView struct {
 	irc.Network
 	Connected   bool
-	CurrentNick string // may differ from Nick after a collision
+	CurrentNick string   // may differ from Nick after a collision
+	Joined      []string // channels we are in right now
 }
 
 func (a *app) getState(w http.ResponseWriter, r *http.Request) {
@@ -172,7 +177,7 @@ func (a *app) getState(w http.ResponseWriter, r *http.Request) {
 	for i, n := range a.networks {
 		nets[i] = networkView{Network: n}
 		if c := a.irc.Client(n.Name); c != nil && c.IsConnected() {
-			nets[i].Connected, nets[i].CurrentNick = true, c.GetNick()
+			nets[i].Connected, nets[i].CurrentNick, nets[i].Joined = true, c.GetNick(), c.ChannelList()
 		}
 	}
 	logs := map[string][]logEntry{}
@@ -249,8 +254,8 @@ func (a *app) putNetwork(w http.ResponseWriter, r *http.Request) {
 			n.Port = 6697
 		}
 	}
-	if n.Name == "" || n.Host == "" || n.Nick == "" || n.Port < 1 || n.Port > 65535 {
-		http.Error(w, "name, host, nick and a valid port are required", http.StatusBadRequest)
+	if n.Name == "" || strings.ContainsAny(n.Name, " /") || n.Host == "" || n.Nick == "" || n.Port < 1 || n.Port > 65535 {
+		http.Error(w, "name (no spaces or slashes), host, nick and a valid port are required", http.StatusBadRequest)
 		return
 	}
 	a.mu.Lock()

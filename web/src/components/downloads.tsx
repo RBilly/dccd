@@ -1,6 +1,6 @@
 import { useState } from "react"
 import {
-  ArrowDownToLine, CircleX, CornerDownRight, File, FileCheck2, FolderOpen, Gauge, HardDriveDownload,
+  ArrowDownToLine, CircleX, CornerDownRight, File, FileCheck2, FolderOpen, Gauge, HardDriveDownload, PanelRight,
   Hourglass, Inbox, Info, ListX, LogOut, MessageSquare, Network as NetworkIcon, Plus, RotateCcw, RotateCw,
   Trash2, TriangleAlert, Users,
 } from "lucide-react"
@@ -12,13 +12,15 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { api, type Dccd, type Download } from "@/lib/api"
 import { blocker, eta, label, name, needsAttention, nextUp, readable, size, tabOf, type Tab } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { useDesktop } from "@/lib/use-desktop"
 import { act, ScreenHeader, useConfirm } from "./common"
 import { AddPacks } from "./add-packs"
 
-export function DownloadsScreen({ s }: { s: Dccd }) {
+export function DownloadsScreen({ s, logout }: { s: Dccd; logout: () => void }) {
   const [tab, setTab] = useState<Tab>("active")
   const [open, setOpen] = useState<number | null>(null)
   const [adding, setAdding] = useState(false)
+  const desktop = useDesktop()
 
   const all = s.downloads
   const count = (t: Tab) => all.filter(d => tabOf(d) === t).length
@@ -32,14 +34,15 @@ export function DownloadsScreen({ s }: { s: Dccd }) {
   const offline = new Set(s.networks.filter(n => !n.Connected).map(n => n.Name))
 
   return (
-    <>
+    <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_26rem] lg:items-start">
+    <div className="min-w-0">
       <ScreenHeader title="Downloads">
-        <span className={cn("mr-1 size-2 rounded-full", s.live ? "bg-emerald-500" : "bg-amber-500")} title={s.live ? "Live" : "Reconnecting"} />
-        <Button variant="ghost" size="icon-lg" aria-label="Log out"
-          onClick={() => act(api("POST", "/logout")).then(() => s.setAuthed(false))}><LogOut /></Button>
+        <span className={cn("mr-1 size-2 rounded-full lg:hidden", s.live ? "bg-emerald-500" : "bg-amber-500")} title={s.live ? "Live" : "Reconnecting"} />
+        <Button variant="ghost" size="icon-lg" aria-label="Log out" className="lg:hidden" onClick={logout}><LogOut /></Button>
+        <Button className="hidden lg:inline-flex" onClick={() => setAdding(true)}><Plus />Add packs</Button>
       </ScreenHeader>
 
-      <div className="mx-4 mb-3 flex items-center gap-3 rounded-xl border p-3">
+      <div className="mx-4 mb-3 flex items-center gap-3 rounded-xl border p-3 lg:mx-6">
         <div className="flex size-10 items-center justify-center rounded-lg bg-primary text-primary-foreground"><ArrowDownToLine className="size-5" /></div>
         <div>
           <div className="text-sm font-medium tabular-nums">{running ? `${size(total)}/s` : "Idle"}</div>
@@ -49,16 +52,17 @@ export function DownloadsScreen({ s }: { s: Dccd }) {
         </div>
       </div>
 
-      <Tabs value={tab} onValueChange={v => setTab(v as Tab)} className="mx-4 mb-1">
-        <TabsList className="grid w-full grid-cols-3">
+      <Tabs value={tab} onValueChange={v => setTab(v as Tab)} className="mx-4 mb-1 lg:mx-6">
+        <TabsList className="grid w-full grid-cols-3 lg:w-96">
           <TabsTrigger value="active">Active <Count n={count("active")} /></TabsTrigger>
           <TabsTrigger value="waiting">Waiting <Count n={count("waiting")} /></TabsTrigger>
           <TabsTrigger value="done">Done <Count n={count("done")} /></TabsTrigger>
         </TabsList>
       </Tabs>
 
-      <ul className="px-4">
-        {shown.map(d => <Row key={d.ID} d={d} all={all} speed={s.speeds[d.ID]} offline={offline.has(d.Network)} onOpen={() => setOpen(d.ID)} />)}
+      <ul className="px-4 lg:px-3">
+        {shown.map(d => <Row key={d.ID} d={d} all={all} speed={s.speeds[d.ID]} offline={offline.has(d.Network)}
+          selected={desktop && d.ID === open} onOpen={() => setOpen(d.ID)} />)}
       </ul>
       {!shown.length && (
         <div className="flex flex-col items-center gap-2 py-16 text-sm text-muted-foreground">
@@ -74,16 +78,27 @@ export function DownloadsScreen({ s }: { s: Dccd }) {
         </div>
       )}
 
-      <Button size="lg" className="fixed right-4 bottom-20 z-30 h-12 rounded-full px-5 shadow-lg md:right-[max(1rem,calc(50vw-21rem))]"
+      <Button size="lg" className="fixed right-4 bottom-20 z-30 h-12 rounded-full px-5 shadow-lg md:right-[max(1rem,calc(50vw-21rem))] lg:hidden"
         onClick={() => setAdding(true)}>
         <Plus />Add packs
       </Button>
+    </div>
 
-      <Drawer open={!!detail} onOpenChange={o => !o && setOpen(null)}>
-        <DrawerContent>{detail && <Detail d={detail} s={s} onClose={() => setOpen(null)} />}</DrawerContent>
-      </Drawer>
+      {/* desktop: detail panel beside the list; phone: bottom sheet */}
+      <aside className="sticky top-0 hidden h-dvh overflow-y-auto border-l lg:block">
+        {detail ? <Detail d={detail} s={s} onClose={() => setOpen(null)} /> : (
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
+            <PanelRight className="size-6" />Select a download to see its details and the bot's messages.
+          </div>
+        )}
+      </aside>
+      {!desktop && (
+        <Drawer open={!!detail} onOpenChange={o => !o && setOpen(null)}>
+          <DrawerContent>{detail && <Detail d={detail} s={s} onClose={() => setOpen(null)} inDrawer />}</DrawerContent>
+        </Drawer>
+      )}
       <AddPacks s={s} open={adding} onOpenChange={setAdding} />
-    </>
+    </div>
   )
 }
 
@@ -116,12 +131,12 @@ function line(d: Download, all: Download[], speed?: number, offline = false): st
   }
 }
 
-function Row({ d, all, speed, offline, onOpen }: { d: Download; all: Download[]; speed?: number; offline: boolean; onOpen: () => void }) {
+function Row({ d, all, speed, offline, selected, onOpen }: { d: Download; all: Download[]; speed?: number; offline: boolean; selected: boolean; onOpen: () => void }) {
   const next = d.State === "transferring" ? nextUp(d, all) : []
   const showBar = ["transferring", "resuming", "retry_wait", "failed"].includes(d.State) && d.Size > 0
   return (
     <li className="border-b last:border-0">
-      <button onClick={onOpen} className="flex w-full gap-3 py-3 text-left">
+      <button onClick={onOpen} aria-current={selected || undefined} className={cn("flex w-full gap-3 py-3 text-left lg:rounded-lg lg:px-3 lg:hover:bg-muted/50", selected && "lg:bg-muted")}>
         <RowIcon d={d} />
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2">
@@ -171,7 +186,10 @@ function explain(d: Download, all: Download[], maxActive: number, timeoutSec: nu
   return d.Note ? { tone: "info", text: readable(d.Note) } : null
 }
 
-function Detail({ d, s, onClose }: { d: Download; s: Dccd; onClose: () => void }) {
+function Detail({ d, s, onClose, inDrawer = false }: { d: Download; s: Dccd; onClose: () => void; inDrawer?: boolean }) {
+  // Drawer title/description need the drawer's dialog context; the desktop panel uses plain elements.
+  const Title = inDrawer ? DrawerTitle : "h2"
+  const Desc = inDrawer ? DrawerDescription : "p"
   const remove = useConfirm()
   const msgs = (s.logs[d.Network] ?? []).filter(e =>
     e.From.toLowerCase() === d.Bot.toLowerCase() || (e.From === "" && e.To.toLowerCase() === d.Bot.toLowerCase())).slice(-20)
@@ -181,12 +199,12 @@ function Detail({ d, s, onClose }: { d: Download; s: Dccd; onClose: () => void }
   const post = (a: string, ok: string) => act(api("POST", `/api/downloads/${d.ID}/${a}`), ok)
 
   return (
-    <div className="overflow-y-auto px-4 pb-6">
+    <div className={cn("px-4 pb-6", inDrawer ? "overflow-y-auto" : "lg:px-6 lg:pt-4")}>
       <DrawerHeader className="px-0">
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
-            <DrawerTitle className="leading-snug break-all">{name(d)}</DrawerTitle>
-            <DrawerDescription>{d.Bot}, pack #{d.Pack}, {d.Network}</DrawerDescription>
+            <Title className="font-semibold leading-snug break-all">{name(d)}</Title>
+            <Desc className="text-sm text-muted-foreground">{d.Bot}, pack #{d.Pack}, {d.Network}</Desc>
           </div>
           <Badge variant={needsAttention(d) ? "destructive" : d.State === "done" ? "secondary" : "outline"}>{label[d.State]}</Badge>
         </div>
