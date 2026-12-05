@@ -8,6 +8,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': path.resolve(import.meta.dirname, './src') } },
+  base: './', // relative asset URLs: the server's <base> tag decides the path (DCCD_BASE_PATH)
   build: { outDir: '../cmd/dccd/ui/dist', emptyOutDir: true },
   server: {
     proxy: {

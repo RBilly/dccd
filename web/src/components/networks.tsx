@@ -6,7 +6,7 @@ import { Sheet } from "./sheet"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
-import { api, type Dccd, type Network } from "@/lib/api"
+import { api, url, type Dccd, type Network } from "@/lib/api"
 import { parseIrcUrl, type IrcLink } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
@@ -27,33 +27,13 @@ export function prefilled(s: Dccd, link: IrcLink): Network {
 }
 
 // Empty password fields keep the saved ones; Forget* clears them.
-const save = (n: Network & { ForgetSASLPass?: boolean; ForgetNickServPass?: boolean }) => {
+export const saveNetwork = (n: Network & { ForgetSASLPass?: boolean; ForgetNickServPass?: boolean }) => {
   const { Name, Connected: _c, CurrentNick: _n, Joined: _j, HasSASLPass: _hs, HasNickServPass: _hn, ...body } = n
   return api("PUT", `/api/networks/${encodeURIComponent(Name)}`, body)
 }
 
-export function NetworksScreen({ s, openConsole, link, clearLink, onLink }: {
-  s: Dccd; openConsole: (network: string) => void; link: IrcLink | null; clearLink: () => void; onLink: (l: IrcLink) => void
-}) {
+export function NetworksScreen({ s, openConsole }: { s: Dccd; openConsole: (network: string) => void }) {
   const [editing, setEditing] = useState<Network | null>(null)
-  const linked = link && s.networks.find(n => n.Host.toLowerCase() === link.host)
-  const listed = !!linked && (linked.Channels ?? []).some(c => c.Name.toLowerCase() === link.channel.toLowerCase())
-
-  // An irc:// link: unknown server opens a prefilled form; known server without a new channel opens its console.
-  useEffect(() => {
-    if (!link || (linked && link.channel && !listed)) return // that case is the join sheet below
-    if (linked) openConsole(linked.Name)
-    else {
-      setEditing(prefilled(s, link))
-    }
-    clearLink()
-  }, [link])
-
-  async function join() {
-    if (!link || !linked) return
-    const Channels = [...(linked.Channels ?? []), { Name: link.channel, Key: link.key }]
-    if (await act(save({ ...linked, Disabled: false, Channels }), `Joining ${link.channel}`)) clearLink()
-  }
 
   return (
     <>
@@ -94,9 +74,9 @@ export function NetworksScreen({ s, openConsole, link, clearLink, onLink }: {
                 <Button variant="outline" size="sm" onClick={() => setEditing(n)}><Pencil />Edit</Button>
                 <Button variant="outline" size="sm" onClick={() => openConsole(n.Name)}><Terminal />Console</Button>
                 {n.Disabled
-                  ? <Button size="sm" className="ml-auto" onClick={() => act(save({ ...n, Disabled: false }), `Connecting to ${n.Name}`)}><Plug />Connect</Button>
+                  ? <Button size="sm" className="ml-auto" onClick={() => act(saveNetwork({ ...n, Disabled: false }), `Connecting to ${n.Name}`)}><Plug />Connect</Button>
                   : <Button variant="ghost" size="sm" className="ml-auto text-muted-foreground" title="Leave the network; downloads from it wait until you connect again"
-                      onClick={() => act(save({ ...n, Disabled: true }), `Disconnected from ${n.Name}`)}><Unplug />Disconnect</Button>}
+                      onClick={() => act(saveNetwork({ ...n, Disabled: true }), `Disconnected from ${n.Name}`)}><Unplug />Disconnect</Button>}
               </div>
             </div>
           )
@@ -110,28 +90,18 @@ export function NetworksScreen({ s, openConsole, link, clearLink, onLink }: {
           </div>
         )}
 
-        <LinkHandler onLink={onLink} />
       </div>
 
       <NetworkForm s={s} network={editing} onClose={() => setEditing(null)} />
-      <Sheet open={!!linked && !!link?.channel && !listed} onOpenChange={o => !o && clearLink()}>
-        <DrawerHeader>
-          <DrawerTitle>Join {link?.channel} on {linked?.Name}?</DrawerTitle>
-          <DrawerDescription>PackRate joins it now and again after every reconnect.</DrawerDescription>
-        </DrawerHeader>
-        <DrawerFooter>
-          <Button size="lg" onClick={join}><Hash />Join {link?.channel}</Button>
-          <Button size="lg" variant="ghost" onClick={clearLink}>Cancel</Button>
-        </DrawerFooter>
-      </Sheet>
     </>
   )
 }
 
 /** Add or edit a network. onSaved, if set, runs after a successful save (e.g. to queue the pack that needed it). */
-export function NetworkForm({ s, network, onClose, onSaved, purpose }: {
+export function NetworkForm({ s, network, onClose, onSaved, purpose, saveLabel }: {
   s: Dccd; network: Network | null; onClose: () => void; onSaved?: (n: Network) => void
   purpose?: string // why the form opened, e.g. the pack that needs this network
+  saveLabel?: string
 }) {
   const [n, setN] = useState<Network>(blank)
   const [chans, setChans] = useState("")
@@ -153,7 +123,7 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose }: {
     const Channels = chans.split("\n").map(l => l.trim().split(/\s+/)).filter(p => p[0])
       .map(([name, Key = ""]) => ({ Name: name.startsWith("#") ? name : `#${name}`, Key }))
     const body = { ...n, Channels, ForgetSASLPass: forget.SASLPass && !n.SASLPass, ForgetNickServPass: forget.NickServPass && !n.NickServPass }
-    if (await act(save(body),isNew ? `Added ${n.Name}, connecting` : `Saved ${n.Name}`)) { onSaved?.({ ...n, Channels }); onClose() }
+    if (await act(saveNetwork(body),isNew ? `Added ${n.Name}, connecting` : `Saved ${n.Name}`)) { onSaved?.({ ...n, Channels }); onClose() }
   }
 
   const text = (k: "Host" | "Nick" | "SASLUser" | "SASLPass" | "NickServPass", extra: React.ComponentProps<typeof Input> = {}) => (
@@ -238,7 +208,7 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose }: {
           </section>
         </div>
         <DrawerFooter>
-          <Button size="lg" type="submit"><Server />{onSaved ? "Add and get the pack" : isNew ? "Add and connect" : "Save"}</Button>
+          <Button size="lg" type="submit"><Server />{saveLabel ?? (onSaved ? "Add and get the pack" : isNew ? "Add and connect" : "Save")}</Button>
           {!isNew && network && (
             <Button size="lg" type="button" variant={del.armed ? "destructive" : "ghost"} className={cn(!del.armed && "text-destructive")}
               onClick={() => del.run(() => act(api("DELETE", `/api/networks/${encodeURIComponent(network.Name)}`), `Deleted ${network.Name}`).then(ok => ok && onClose()))}>
@@ -251,16 +221,21 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose }: {
   )
 }
 
-/** irc:// links: register this page as the browser's handler, or paste one. */
-function LinkHandler({ onLink }: { onLink: (l: IrcLink) => void }) {
+const REGISTERED = "packrate-irc-links" // localStorage: browsers can't tell a page whether it is the handler
+
+/** Settings section: make irc:// links clicked on other sites (xdcc.eu...) open in PackRate, or paste one. */
+export function IrcLinks({ onLink }: { onLink: (l: IrcLink) => void }) {
   const [paste, setPaste] = useState("")
+  const [done, setDone] = useState(() => localStorage.getItem(REGISTERED) === "1")
   const supported = "registerProtocolHandler" in navigator
   const secure = window.isSecureContext
   const chrome = /Chrome\//.test(navigator.userAgent)
 
   function register() {
     try {
-      for (const scheme of ["irc", "ircs"]) navigator.registerProtocolHandler(scheme, `${location.origin}/open?url=%s`)
+      for (const scheme of ["irc", "ircs"]) navigator.registerProtocolHandler(scheme, `${url("/open")}?url=%s`)
+      localStorage.setItem(REGISTERED, "1")
+      setDone(true)
       toast.success("Now allow it in your browser", {
         description: chrome ? "Click the handler icon at the right of the address bar and choose Allow. It's listed in chrome://settings/handlers."
           : "Accept the prompt your browser shows.",
@@ -279,35 +254,34 @@ function LinkHandler({ onLink }: { onLink: (l: IrcLink) => void }) {
   }
 
   return (
-    <div className="space-y-3 rounded-xl border border-dashed p-4 text-sm lg:col-span-2">
-      <div className="flex gap-3">
-        <Link className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className="font-medium">irc:// links</div>
-          <p className="text-muted-foreground">Unknown servers open a filled-in form; known ones offer to join the channel.</p>
-        </div>
-      </div>
+    <section className="space-y-2">
+      <h2 className="font-medium">irc:// links</h2>
+      <p className="text-sm text-muted-foreground">
+        Click an irc:// link on a site like xdcc.eu and PackRate opens: it joins that channel (adding the network first if it's new)
+        and opens Add packs, ready for the bot and pack number.
+      </p>
 
-      {supported && secure && (
-        <Button variant="outline" size="sm" onClick={register}><Link />Open irc:// links in PackRate</Button>
-      )}
+      {supported && secure && (done
+        ? <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"><Link className="size-4 text-emerald-600" />Set up in this browser.
+            <button type="button" className="text-xs text-muted-foreground underline underline-offset-2" onClick={register}>Set up again</button></p>
+        : <Button type="button" variant="outline" onClick={register}><Link />Open irc:// links in PackRate</Button>)}
       {!secure && (
         <div className="rounded-lg bg-muted/60 p-3 text-xs text-muted-foreground">
-          <p className="font-medium text-foreground">Clicking links can't work on this address yet</p>
-          <p className="mt-1">Browsers only let HTTPS pages (or localhost) handle links, and PackRate is open over plain HTTP at <span className="font-mono">{location.origin}</span>. Either:</p>
+          <p className="font-medium text-foreground">Not available on this address yet</p>
+          <p className="mt-1">Browsers only let HTTPS pages (or localhost) open links, and PackRate is open over plain HTTP at <span className="font-mono">{location.origin}</span>. Either:</p>
           <ul className="mt-1 list-disc space-y-1 pl-4">
             <li>serve PackRate over HTTPS (TLS certificate, or a reverse proxy), then come back here, or</li>
             {chrome && <li>in Chrome, open <span className="font-mono">chrome://flags/#unsafely-treat-insecure-origin-as-secure</span>, add <span className="font-mono">{location.origin}</span>, enable it and relaunch.</li>}
           </ul>
         </div>
       )}
-      {secure && !supported && <p className="text-xs text-muted-foreground">This browser can't send links to web apps (desktop Chrome, Edge and Firefox can). Paste them below instead.</p>}
+      {secure && !supported && <p className="text-xs text-muted-foreground">This browser can't open links in web apps (phones can't; desktop Chrome, Edge and Firefox can). Paste them below instead.</p>}
 
       <form onSubmit={open} className="flex gap-2">
-        <Input value={paste} onChange={e => setPaste(e.target.value)} placeholder="Paste an irc:// link" aria-label="irc:// link"
+        <Input value={paste} onChange={e => setPaste(e.target.value)} placeholder="Or paste an irc:// link" aria-label="irc:// link"
           autoCapitalize="off" spellCheck={false} className="font-mono text-[13px]" />
         <Button type="submit" variant="secondary" disabled={!paste.trim()}>Open</Button>
       </form>
-    </div>
+    </section>
   )
 }

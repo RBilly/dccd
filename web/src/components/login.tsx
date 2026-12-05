@@ -27,7 +27,7 @@ export function Login({ onLogin }: { onLogin: () => void }) {
     <div className="flex min-h-dvh items-center justify-center p-6">
       <form onSubmit={submit} className="w-full max-w-xs space-y-6">
         <div className="space-y-2 text-center">
-          <img src="/favicon.svg" alt="" className="mx-auto size-14" />
+          <img src="favicon.svg" alt="" className="mx-auto size-14" />
           <h1 className="text-xl font-semibold tracking-tight">PackRate</h1>
         </div>
         <div className="space-y-2">

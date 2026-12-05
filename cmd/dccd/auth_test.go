@@ -9,7 +9,7 @@ import (
 )
 
 func TestLoginThrottle(t *testing.T) {
-	g := newGuard("right")
+	g := newGuard("right", "")
 	try := func(addr, pw string) int {
 		r := httptest.NewRequest("POST", "/login", strings.NewReader(`{"Password":"`+pw+`"}`))
 		r.RemoteAddr = addr
@@ -45,7 +45,7 @@ func TestLoginThrottle(t *testing.T) {
 }
 
 func TestSessionRefresh(t *testing.T) {
-	g := newGuard("pw")
+	g := newGuard("pw", "")
 	h := http.NewServeMux()
 	h.HandleFunc("POST /login", g.login)
 	h.HandleFunc("POST /logout", g.logout)

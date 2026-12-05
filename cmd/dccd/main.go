@@ -2,7 +2,8 @@
 //
 // Environment: DCCD_PASSWORD (required), DCCD_ADDR (:8080),
 // DCCD_DATA (./data, holds state.json), DCCD_DOWNLOADS (./downloads),
-// DCCD_TLS_CERT + DCCD_TLS_KEY (PEM files; serve HTTPS instead of HTTP).
+// DCCD_TLS_CERT + DCCD_TLS_KEY (PEM files; serve HTTPS instead of HTTP),
+// DCCD_BASE_PATH (e.g. /packrate when a reverse proxy publishes it there).
 package main
 
 import (
@@ -101,7 +102,7 @@ func main() {
 		}
 	}()
 
-	srv := &http.Server{Addr: env("DCCD_ADDR", ":8080"), Handler: a.routes(password)}
+	srv := &http.Server{Addr: env("DCCD_ADDR", ":8080"), Handler: a.routes(password, basePath(os.Getenv("DCCD_BASE_PATH")))}
 	cert, key := os.Getenv("DCCD_TLS_CERT"), os.Getenv("DCCD_TLS_KEY")
 	go func() {
 		log.Printf("dccd %s listening on %s (TLS: %t)", version, srv.Addr, cert != "")

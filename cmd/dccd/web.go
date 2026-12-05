@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -26,26 +28,64 @@ import (
 var uiFS embed.FS
 
 // spa serves the built web UI; unknown paths get index.html so client-side
-// routes (e.g. /open?url=irc://...) load the app.
-func spa() http.Handler {
+// routes (e.g. /open?url=irc://...) load the app. index.html gets a <base>
+// tag for base (e.g. "/packrate"): the page uses relative URLs, so it works
+// under whatever path a reverse proxy publishes it.
+func spa(base string) http.Handler {
 	dist, _ := fs.Sub(uiFS, "ui/dist")
-	if _, err := fs.Stat(dist, "index.html"); err != nil {
+	page, err := fs.ReadFile(dist, "index.html")
+	if err != nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "web UI not built: run `npm ci && npm run build` in web/, then rebuild dccd", http.StatusServiceUnavailable)
 		})
 	}
+	page = bytes.Replace(page, []byte("<head>"), []byte(`<head><base href="`+html.EscapeString(base)+`/">`), 1)
 	files := http.FileServerFS(dist)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-		if st, err := fs.Stat(dist, name); err != nil || st.IsDir() {
-			http.ServeFileFS(w, r, dist, "index.html")
+		if st, err := fs.Stat(dist, name); err != nil || st.IsDir() || name == "index.html" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache") // new builds load new asset names
+			w.Write(page)
 			return
 		}
 		files.ServeHTTP(w, r)
 	})
 }
 
-func (a *app) routes(password string) http.Handler {
+// underBase serves h at base ("/packrate"): /packrate/x reaches h as /x.
+// Requests without the prefix pass through unchanged, for proxies that strip it.
+func underBase(base string, h http.Handler) http.Handler {
+	if base == "" {
+		return h
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch p := r.URL.Path; {
+		case p == base:
+			http.Redirect(w, r, base+"/", http.StatusMovedPermanently)
+			return
+		case strings.HasPrefix(p, base+"/"):
+			r2 := new(http.Request)
+			*r2 = *r
+			u := *r.URL
+			u.Path, u.RawPath = p[len(base):], ""
+			r2.URL = &u
+			r = r2
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// basePath normalizes DCCD_BASE_PATH: "packrate/" -> "/packrate", "/" -> "".
+func basePath(s string) string {
+	s = strings.Trim(s, "/")
+	if s == "" {
+		return ""
+	}
+	return "/" + s
+}
+
+func (a *app) routes(password, base string) http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /api/state", a.getState)
 	m.HandleFunc("GET /api/events", a.events)
@@ -96,22 +136,22 @@ func (a *app) routes(password string) http.Handler {
 		go a.send(r.PathValue("name"), ircLine(body.Line))
 	})
 
-	g := newGuard(password)
+	g := newGuard(password, base)
 	a.guard = g
 	m.HandleFunc("POST /api/session/refresh", g.refresh)
 	root := http.NewServeMux()
 	root.HandleFunc("POST /login", g.login)
 	root.HandleFunc("POST /logout", g.logout)
 	root.Handle("/api/", g.auth(m))
-	root.Handle("/", spa()) // static app, no secrets; it shows a login screen on 401
-	return secureHeaders(sameOrigin(root))
+	root.Handle("/", spa(base)) // static app, no secrets; it shows a login screen on 401
+	return secureHeaders(sameOrigin(underBase(base, root)))
 }
 
 // sameOrigin rejects cross-site writes (CSRF), on top of the SameSite=Strict cookie.
 func sameOrigin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if o := r.Header.Get("Origin"); r.Method != http.MethodGet && o != "" {
-			if u, err := url.Parse(o); err != nil || u.Host != r.Host {
+			if u, err := url.Parse(o); err != nil || (u.Host != r.Host && u.Host != r.Header.Get("X-Forwarded-Host")) {
 				http.Error(w, "cross-origin request refused", http.StatusForbidden)
 				return
 			}
@@ -150,6 +190,7 @@ func (a *app) getState(w http.ResponseWriter, r *http.Request) {
 func (a *app) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no") // nginx would otherwise hold events back
 	rc := http.NewResponseController(w)
 	s := r.Context().Value(sessionKey{}).(*session)
 	c := a.hub.subscribe()

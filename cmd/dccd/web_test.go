@@ -18,7 +18,7 @@ func TestServerEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a.routes("hunter2"))
+	srv := httptest.NewServer(a.routes("hunter2", ""))
 	defer srv.Close()
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar}
@@ -150,5 +150,63 @@ func TestSameServer(t *testing.T) {
 	b.Nick = "other"
 	if sameServer(a, b) {
 		t.Error("nick change must reconnect")
+	}
+}
+
+// A reverse proxy publishing the app at https://mydomain/packrate, passing the prefix on or stripping it.
+func TestBasePath(t *testing.T) {
+	dir := t.TempDir()
+	a, err := newApp(filepath.Join(dir, "data"), filepath.Join(dir, "dl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(a.routes("pw", basePath("packrate/")))
+	defer srv.Close()
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	send := func(method, path, body string, hdr ...string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		resp, err := noRedirect.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		resp.Header.Set("X-Test-Body", string(b))
+		return resp
+	}
+
+	if r := send("GET", "/packrate", ""); r.StatusCode != 301 || r.Header.Get("Location") != "/packrate/" {
+		t.Errorf("/packrate: %d to %q", r.StatusCode, r.Header.Get("Location"))
+	}
+	if r := send("GET", "/packrate/", ""); r.StatusCode == 200 && !strings.Contains(r.Header.Get("X-Test-Body"), `<base href="/packrate/">`) {
+		t.Error("index.html without <base>")
+	}
+	r := send("POST", "/packrate/login", `{"Password":"pw"}`)
+	var token string
+	for _, c := range r.Cookies() {
+		if c.Name == "dccd" && c.Path == "/packrate/" {
+			token = c.Value
+		}
+	}
+	if r.StatusCode != 204 || token == "" {
+		t.Fatalf("login under /packrate: %d, cookies %v", r.StatusCode, r.Cookies())
+	}
+	cookie := "dccd=" + token
+	for _, p := range []string{"/packrate/api/state", "/api/state"} { // prefix kept, prefix stripped
+		if r := send("GET", p, "", "Cookie", cookie); r.StatusCode != 200 {
+			t.Errorf("GET %s: %d", p, r.StatusCode)
+		}
+	}
+	// The proxy rewrote Host; the browser's Origin matches X-Forwarded-Host.
+	if r := send("PUT", "/packrate/api/settings", `{"MaxActive":2,"MaxAttempts":5,"OfferTimeoutSec":60,"StallSec":60,"RetryBaseSec":30}`,
+		"Cookie", cookie, "Origin", "https://mydomain", "X-Forwarded-Host", "mydomain"); r.StatusCode != 200 {
+		t.Errorf("write through proxy: %d", r.StatusCode)
+	}
+	if r := send("PUT", "/packrate/api/settings", `{}`, "Cookie", cookie, "Origin", "https://evil.example", "X-Forwarded-Host", "mydomain"); r.StatusCode != 403 {
+		t.Errorf("cross-site write through proxy: %d", r.StatusCode)
 	}
 }

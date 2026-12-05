@@ -46,12 +46,15 @@ Cross-build for an ARM NAS: `docker buildx build --platform linux/arm64 -t dccd 
 Only outbound connections are needed (active DCC: dccd connects to the bot), so only the web port is published.
 
 ## irc:// links
-Networks screen has "Open irc:// links here" (`registerProtocolHandler` for irc and ircs → `/open?url=%s`).
+Settings has "Open irc:// links in PackRate" (`registerProtocolHandler` for irc and ircs → `/open?url=%s`, under the base path).
 Browsers require HTTPS (or localhost); over plain http:// Chrome hides the API entirely, so the card explains the fix
 (TLS, or Chrome flag unsafely-treat-insecure-origin-as-secure). A paste box works everywhere, phones included. Set `DCCD_TLS_CERT`/`DCCD_TLS_KEY`, or put dccd behind a reverse proxy
 that sends `X-Forwarded-Proto: https` (keeps the session cookie `Secure`). Desktop browsers only; mobile Chrome lacks the API.
-Known host + new channel: confirm, then the channel is added and joined live (channel-only edits never reconnect,
-so bot queue positions survive). Unknown host: prefilled add-network form.
+Use case: click the connect link on xdcc.eu (server + channel, no pack). Known host: the channel is added and joined live
+without asking (channel-only edits never reconnect; a disconnected network is connected), then Add packs opens with that
+network and channel, ready for the pasted `/msg Bot xdcc send #N` line. Unknown host: prefilled add-network form
+("Add and join"), then Add packs. The click is a cross-site navigation, but the page itself needs no cookie and its API
+calls are same-site, so SameSite=Strict keeps you logged in.
 
 ## Search
 `search/` queries xdcc.eu (`search.php?searchkey=`, HTML table, max 1000 rows) server-side via `GET /api/search?q=`;
@@ -71,3 +74,9 @@ on the download (`Poster`) and loaded by the browser directly. Once per download
 A download turning done shows a toast; with the page in the background and permission granted (Settings), a system
 notification via a no-op service worker (`/sw.js`, needed on Android). Needs HTTPS or localhost, and an open tab:
 no Web Push server yet.
+
+## Reverse proxy
+`DCCD_BASE_PATH=/packrate` serves the app under a path. Requests may arrive with the prefix or already stripped by the proxy
+(`underBase`). index.html gets `<base href="/packrate/">` (CSP base-uri self); the page only uses URLs relative to it
+(vite `base: "./"`, `url()` in api.ts), so the same build works at any path. Session cookie Path is the base.
+The Origin check also accepts X-Forwarded-Host (proxies that rewrite Host); SSE sends X-Accel-Buffering: no.

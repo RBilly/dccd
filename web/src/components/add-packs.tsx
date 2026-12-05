@@ -14,11 +14,12 @@ import { act, Field } from "./common"
 
 type Req = { bot: string; pack: number }
 
-export function AddPacks({ s, open, onOpenChange, initialNetwork, initialChannel }: {
+export function AddPacks({ s, open, onOpenChange, initialNetwork, initialChannel, note }: {
   s: Dccd
   open: boolean
   onOpenChange: (o: boolean) => void
   initialNetwork?: string
+  note?: string // why it opened, e.g. after an irc:// link joined a channel
   initialChannel?: string
 }) {
   const [network, setNetwork] = useState("")
@@ -83,7 +84,7 @@ export function AddPacks({ s, open, onOpenChange, initialNetwork, initialChannel
       <form onSubmit={submit} onPaste={onPaste}>
         <DrawerHeader>
           <DrawerTitle>Add packs</DrawerTitle>
-          <DrawerDescription>Enter the bot and pack numbers from a pack list.</DrawerDescription>
+          <DrawerDescription>{note ?? "Enter the bot and pack numbers from a pack list."}</DrawerDescription>
         </DrawerHeader>
 
         {s.networks.length === 0 ? (

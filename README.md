@@ -43,6 +43,13 @@ You need Docker with the Compose plugin (Synology Container Manager, Unraid, Tru
 
 Then add a network on the Networks screen, and search or add packs.
 
+### Clicking irc:// links on other sites
+
+In Settings, choose **Open irc:// links in PackRate** once per browser. Then a channel link clicked on a site like xdcc.eu
+opens PackRate: it joins that channel (adding the network first if it's new) and opens Add packs, where you paste the
+`/msg Bot xdcc send #12` line from the same site. Browsers only allow this on HTTPS (see below), and only desktop
+Chrome, Edge and Firefox support it; on a phone, paste the link in Settings instead.
+
 ### Getting the image
 
 Images are published to GitHub Container Registry by the [image workflow](.github/workflows/image.yml)
@@ -105,6 +112,7 @@ is in the app under Settings.
 | `DCCD_DATA` | `/data` | Folder for `state.json` (networks, queue, settings) |
 | `DCCD_DOWNLOADS` | `/downloads` | Where files are saved; in Docker, mount your folder there instead |
 | `DCCD_TLS_CERT`, `DCCD_TLS_KEY` | unset | PEM certificate and key files: serve HTTPS directly |
+| `DCCD_BASE_PATH` | unset | Path the app is published under by a reverse proxy, e.g. `/packrate` |
 
 PackRate only makes outgoing connections (to IRC servers and the bots sending files), so the web port is the only one to publish.
 
@@ -120,6 +128,25 @@ and `irc://` link handling. On your home network that's usually acceptable; othe
 What's built in: a login lasts one hour and is renewed while you use the page; after 3 wrong passwords an address waits,
 doubling up to 15 minutes; saved IRC passwords are never sent back to the browser. Downloads continue whether or not
 anyone is logged in.
+
+### Behind a reverse proxy
+
+At its own domain (`https://packrate.mydomain`) nothing needs setting. Under a path such as `https://mydomain/packrate`,
+set `DCCD_BASE_PATH=/packrate`. The proxy may pass the path on as is or strip `/packrate`; both work. nginx example:
+
+```nginx
+location /packrate/ {
+    proxy_pass http://dccd:8080;                   # or http://dccd:8080/ to strip the prefix
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 1h;                         # live updates use one long request
+}
+```
+
+The proxy must send `X-Forwarded-Proto: https` when it serves HTTPS, and either keep the `Host` header or send
+`X-Forwarded-Host`; otherwise changes from the page are refused as cross-site. Behind a proxy every visitor shares the
+proxy's address, so wrong passwords from anyone make everyone wait.
 
 ## Build from source
 

@@ -53,8 +53,11 @@ export interface Settings {
 
 export class Unauthorized extends Error {}
 
+/** "/api/x" -> "api/x": resolved against the page's <base>, so the app works under a reverse-proxy sub path (/packrate/). */
+export const url = (path: string) => new URL(path.replace(/^\//, ""), document.baseURI).href
+
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
-  const r = await fetch(path, {
+  const r = await fetch(url(path), {
     method,
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -103,7 +106,7 @@ export function useDccd() {
   const [stream, setStream] = useState(0) // bumped to open a new event stream
   useEffect(() => {
     if (!authed) return
-    const es = new EventSource("/api/events")
+    const es = new EventSource(url("/api/events"))
     es.onopen = () => { setLive(true); load() } // full reload covers anything missed while disconnected
     es.onerror = () => {
       setLive(false)

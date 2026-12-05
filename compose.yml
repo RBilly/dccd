@@ -12,6 +12,8 @@ services:
       # HTTPS without a reverse proxy (needed for irc:// links and notifications); put the PEM files in ./data
       # DCCD_TLS_CERT: /data/cert.pem
       # DCCD_TLS_KEY: /data/key.pem
+      # Published by a reverse proxy under a path, e.g. https://mydomain/packrate
+      # DCCD_BASE_PATH: /packrate
     volumes:
       - ./data:/data
       - ${DOWNLOADS:-./downloads}:/downloads

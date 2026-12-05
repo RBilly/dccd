@@ -3,13 +3,14 @@ import { toast } from "sonner"
 import { Download as DownloadIcon, LogOut, Search as SearchIcon, Server, Settings as SettingsIcon, Terminal } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Toaster } from "@/components/ui/sonner"
-import { api, useDccd, type Dccd } from "@/lib/api"
+import { api, url, useDccd, type Dccd, type Network } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { parseIrcUrl, type IrcLink } from "@/lib/format"
 import { act } from "@/components/common"
 import { Login } from "@/components/login"
 import { DownloadsScreen } from "@/components/downloads"
-import { NetworksScreen } from "@/components/networks"
+import { NetworkForm, NetworksScreen, prefilled, saveNetwork } from "@/components/networks"
+import { AddPacks } from "@/components/add-packs"
 import { ConsoleScreen } from "@/components/console"
 import { SettingsScreen } from "@/components/settings"
 import { SearchScreen } from "@/components/search"
@@ -20,16 +21,34 @@ export default function App() {
   const s = useDccd()
   const [screen, setScreen] = useState<Screen>("downloads")
   const [consoleNet, setConsoleNet] = useState<string>()
-  const [link, setLink] = useState<IrcLink | null>(null)
+  const [newNet, setNewNet] = useState<{ net: Network; channel: string } | null>(null) // link to a server not added yet
+  const [packsFor, setPacksFor] = useState<{ network: string; channel: string; note: string } | null>(null)
 
-  // irc:// links arrive as /open?url=... (registered in Networks); after login if needed.
+  /** An irc:// link (clicked on a site like xdcc.eu, or pasted): join its channel, then ask for packs.
+   *  A known server joins right away; a new one opens a filled-in form first (it needs your nick). */
+  async function openLink(l: IrcLink) {
+    const known = s.networks.find(n => n.Host.toLowerCase() === l.host)
+    if (!known) { setNewNet({ net: prefilled(s, l), channel: l.channel }); return }
+    const listed = !l.channel || (known.Channels ?? []).some(c => c.Name.toLowerCase() === l.channel.toLowerCase())
+    if (!listed || known.Disabled) {
+      const Channels = listed ? known.Channels : [...(known.Channels ?? []), { Name: l.channel, Key: l.key }]
+      if (!await act(saveNetwork({ ...known, Disabled: false, Channels }))) return
+    }
+    askPacks(known.Name, l.channel, known.Connected)
+  }
+  function askPacks(network: string, channel: string, connected: boolean) {
+    const where = channel ? `${channel} on ${network}` : network
+    setScreen("downloads")
+    setPacksFor({ network, channel, note: `${connected ? "PackRate is in" : "PackRate joins"} ${where}${connected ? "" : " once connected"}. Paste the /msg line from the pack list, or enter the bot and pack number.` })
+  }
+
+  // Clicked irc:// links arrive as /open?url=... (set up in Settings); after login if needed.
   useEffect(() => {
-    if (!s.authed || location.pathname !== "/open") return
+    if (!s.authed || location.pathname !== new URL(url("/open")).pathname) return
     const l = parseIrcUrl(new URLSearchParams(location.search).get("url") ?? "")
-    history.replaceState(null, "", "/")
+    history.replaceState(null, "", document.baseURI)
     if (!l) { toast.error("That isn't an irc:// link"); return }
-    setLink(l)
-    setScreen("networks")
+    openLink(l)
   }, [s.authed])
 
   if (s.authed === null) return null
@@ -51,9 +70,9 @@ export default function App() {
 
       <main className="min-w-0 flex-1 pb-20 lg:pb-0">
         {screen === "downloads" && <DownloadsScreen s={s} logout={logout} />}
-        {screen === "networks" && <NetworksScreen s={s} link={link} clearLink={() => setLink(null)} onLink={setLink}
+        {screen === "networks" && <NetworksScreen s={s}
           openConsole={n => { setConsoleNet(n); setScreen("console") }} />}
-        {screen === "settings" && <SettingsScreen s={s} />}
+        {screen === "settings" && <SettingsScreen s={s} onLink={openLink} />}
         {screen === "search" && <SearchScreen s={s} />}
         {screen === "console" && <ConsoleScreen s={s} network={consoleNet} setNetwork={setConsoleNet} />}
       </main>
@@ -74,6 +93,11 @@ export default function App() {
           ))}
         </div>
       </nav>
+      <NetworkForm s={s} network={newNet?.net ?? null} onClose={() => setNewNet(null)}
+        onSaved={n => newNet && askPacks(n.Name, newNet.channel, false)} saveLabel="Add and join"
+        purpose={newNet ? `The link points to ${newNet.net.Host}, which isn't one of your networks yet. Check your nick and add it; then PackRate joins ${newNet.channel || "the server"}.` : undefined} />
+      <AddPacks s={s} open={!!packsFor} onOpenChange={o => !o && setPacksFor(null)}
+        initialNetwork={packsFor?.network} initialChannel={packsFor?.channel} note={packsFor?.note} />
       <Toaster position="top-center" />
     </div>
   )
@@ -91,7 +115,7 @@ function Sidebar({ s, tabs, screen, setScreen, logout, openConsole }: {
   return (
     <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r bg-muted/30 p-3 lg:flex">
       <div className="flex items-center gap-2 px-2 py-3">
-        <img src="/favicon.svg" alt="" className="size-8" />
+        <img src="favicon.svg" alt="" className="size-8" />
         <span className="font-semibold tracking-tight">PackRate</span>
         <span className={cn("ml-auto size-2 rounded-full", s.live ? "bg-emerald-500" : "bg-amber-500")} title={s.live ? "Live" : "Reconnecting"} />
       </div>

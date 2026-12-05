@@ -32,15 +32,16 @@ type failures struct {
 // guard handles the password, login throttling and sessions. Sessions live in
 // memory, so a restart logs everyone out; downloads don't depend on them.
 type guard struct {
-	sum [32]byte
+	sum        [32]byte
+	cookiePath string // "/" or "/packrate/": the session cookie only goes to this app
 
 	mu     sync.Mutex
 	tokens map[string]*session
 	fails  map[string]*failures // by clientKey
 }
 
-func newGuard(password string) *guard {
-	return &guard{sum: sha256.Sum256([]byte(password)), tokens: map[string]*session{}, fails: map[string]*failures{}}
+func newGuard(password, base string) *guard {
+	return &guard{cookiePath: base + "/", sum: sha256.Sum256([]byte(password)), tokens: map[string]*session{}, fails: map[string]*failures{}}
 }
 
 type sessionKey struct{}
@@ -97,7 +98,7 @@ func (g *guard) login(w http.ResponseWriter, r *http.Request) {
 			delete(g.tokens, t)
 		}
 	}
-	setSession(w, r, g.issue(&session{expires: now.Add(sessionTTL)}))
+	g.setSession(w, r, g.issue(&session{expires: now.Add(sessionTTL)}))
 }
 
 func wait(secs int) string {
@@ -119,8 +120,8 @@ func (g *guard) issue(s *session) string {
 	return t
 }
 
-func setSession(w http.ResponseWriter, r *http.Request, token string) {
-	http.SetCookie(w, &http.Cookie{Name: "dccd", Value: token, Path: "/", MaxAge: int(sessionTTL.Seconds()),
+func (g *guard) setSession(w http.ResponseWriter, r *http.Request, token string) {
+	http.SetCookie(w, &http.Cookie{Name: "dccd", Value: token, Path: g.cookiePath, MaxAge: int(sessionTTL.Seconds()),
 		HttpOnly: true, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", SameSite: http.SameSiteStrictMode})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -138,7 +139,7 @@ func (g *guard) refresh(w http.ResponseWriter, r *http.Request) {
 		delete(g.tokens, old.Value)
 		g.mu.Unlock()
 	})
-	setSession(w, r, t)
+	g.setSession(w, r, t)
 }
 
 func (g *guard) logout(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +155,7 @@ func (g *guard) logout(w http.ResponseWriter, r *http.Request) {
 		}
 		g.mu.Unlock()
 	}
-	http.SetCookie(w, &http.Cookie{Name: "dccd", Path: "/", MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: "dccd", Path: g.cookiePath, MaxAge: -1})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -187,7 +188,7 @@ func secureHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https://m.media-amazon.com; "+
-			"style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+			"style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
