@@ -1,0 +1,20 @@
+# DCCD_PASSWORD goes in a .env file next to this one (never commit it).
+services:
+  dccd:
+    build: .
+    image: dccd
+    restart: unless-stopped
+    user: "1000:1000" # owner of the two host folders below (`id` on the NAS)
+    ports:
+      - "8080:8080"
+    environment:
+      DCCD_PASSWORD: ${DCCD_PASSWORD:?put DCCD_PASSWORD=... in .env}
+      # HTTPS without a reverse proxy (needed for irc:// links); put the PEM files in ./data
+      # DCCD_TLS_CERT: /data/cert.pem
+      # DCCD_TLS_KEY: /data/key.pem
+    volumes:
+      - ./data:/data
+      - ${DOWNLOADS:-./downloads}:/downloads
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]

@@ -1,8 +1,8 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import {
-  ArrowDownToLine, CircleX, CornerDownRight, File, FileCheck2, FolderOpen, Gauge, HardDriveDownload, PanelRight,
+  ArrowDownToLine, CircleX, CornerDownRight, File, FileCheck2, FolderOpen, Gauge, HardDriveDownload,
   Hourglass, Inbox, Info, ListX, LogOut, MessageSquare, Network as NetworkIcon, Plus, RotateCcw, RotateCw,
-  Trash2, TriangleAlert, Users,
+  Trash2, TriangleAlert, Users, X,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -21,6 +21,11 @@ export function DownloadsScreen({ s, logout }: { s: Dccd; logout: () => void }) 
   const [open, setOpen] = useState<number | null>(null)
   const [adding, setAdding] = useState(false)
   const desktop = useDesktop()
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(null)
+    addEventListener("keydown", esc)
+    return () => removeEventListener("keydown", esc)
+  }, [])
 
   const all = s.downloads
   const count = (t: Tab) => all.filter(d => tabOf(d) === t).length
@@ -34,7 +39,7 @@ export function DownloadsScreen({ s, logout }: { s: Dccd; logout: () => void }) 
   const offline = new Set(s.networks.filter(n => !n.Connected).map(n => n.Name))
 
   return (
-    <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_26rem] lg:items-start">
+    <div className={cn("lg:grid lg:items-start", desktop && detail && "lg:grid-cols-[minmax(0,1fr)_26rem]")}>
     <div className="min-w-0">
       <ScreenHeader title="Downloads">
         <span className={cn("mr-1 size-2 rounded-full lg:hidden", s.live ? "bg-emerald-500" : "bg-amber-500")} title={s.live ? "Live" : "Reconnecting"} />
@@ -84,14 +89,12 @@ export function DownloadsScreen({ s, logout }: { s: Dccd; logout: () => void }) 
       </Button>
     </div>
 
-      {/* desktop: detail panel beside the list; phone: bottom sheet */}
-      <aside className="sticky top-0 hidden h-dvh overflow-y-auto border-l lg:block">
-        {detail ? <Detail d={detail} s={s} onClose={() => setOpen(null)} /> : (
-          <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
-            <PanelRight className="size-6" />Select a download to see its details and the bot's messages.
-          </div>
-        )}
-      </aside>
+      {/* desktop: detail panel beside the list while one is selected; phone: bottom sheet */}
+      {desktop && detail && (
+        <aside className="sticky top-0 h-dvh overflow-y-auto border-l">
+          <Detail d={detail} s={s} onClose={() => setOpen(null)} />
+        </aside>
+      )}
       {!desktop && (
         <Drawer open={!!detail} onOpenChange={o => !o && setOpen(null)}>
           <DrawerContent>{detail && <Detail d={detail} s={s} onClose={() => setOpen(null)} inDrawer />}</DrawerContent>
@@ -207,6 +210,7 @@ function Detail({ d, s, onClose, inDrawer = false }: { d: Download; s: Dccd; onC
             <Desc className="text-sm text-muted-foreground">{d.Bot}, pack #{d.Pack}, {d.Network}</Desc>
           </div>
           <Badge variant={needsAttention(d) ? "destructive" : d.State === "done" ? "secondary" : "outline"}>{label[d.State]}</Badge>
+          {!inDrawer && <Button variant="ghost" size="icon-sm" className="-mt-1 -mr-2" aria-label="Close details" title="Close (Esc)" onClick={onClose}><X /></Button>}
         </div>
       </DrawerHeader>
 

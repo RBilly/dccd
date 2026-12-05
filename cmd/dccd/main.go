@@ -1,7 +1,8 @@
 // Command dccd is a headless XDCC download manager with a web UI.
 //
 // Environment: DCCD_PASSWORD (required), DCCD_ADDR (:8080),
-// DCCD_DATA (./data, holds state.json), DCCD_DOWNLOADS (./downloads).
+// DCCD_DATA (./data, holds state.json), DCCD_DOWNLOADS (./downloads),
+// DCCD_TLS_CERT + DCCD_TLS_KEY (PEM files; serve HTTPS instead of HTTP).
 package main
 
 import (
@@ -34,6 +35,14 @@ type settings struct {
 	OfferTimeoutSec int
 	StallSec        int
 	RetryBaseSec    int
+}
+
+// apply copies s into the queue's live settings.
+func (s settings) apply(q *queue.Queue) {
+	q.MaxActive, q.MaxAttempts = s.MaxActive, s.MaxAttempts
+	q.OfferTimeout = time.Duration(s.OfferTimeoutSec) * time.Second
+	q.Stall = time.Duration(s.StallSec) * time.Second
+	q.RetryBase = time.Duration(s.RetryBaseSec) * time.Second
 }
 
 // state is everything persisted to state.json.
@@ -88,9 +97,16 @@ func main() {
 	}()
 
 	srv := &http.Server{Addr: env("DCCD_ADDR", ":8080"), Handler: a.routes(password)}
+	cert, key := os.Getenv("DCCD_TLS_CERT"), os.Getenv("DCCD_TLS_KEY")
 	go func() {
-		log.Printf("dccd listening on %s", srv.Addr)
-		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		log.Printf("dccd listening on %s (TLS: %t)", srv.Addr, cert != "")
+		var err error
+		if cert != "" {
+			err = srv.ListenAndServeTLS(cert, key)
+		} else {
+			err = srv.ListenAndServe()
+		}
+		if !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal(err)
 		}
 	}()
@@ -102,11 +118,17 @@ func main() {
 }
 
 // newApp loads dataDir/state.json and starts the queue and IRC networks.
+// Files are downloaded into dlDir (DCCD_DOWNLOADS).
 func newApp(dataDir, dlDir string) (*app, error) {
-	for _, d := range []string{dataDir, dlDir} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			return nil, err
-		}
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return nil, err
+	}
+	dlDir, err := filepath.Abs(dlDir)
+	if err == nil {
+		err = writable(dlDir)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("download folder %s: %w", dlDir, err)
 	}
 	a := &app{path: filepath.Join(dataDir, "state.json"), logs: map[string][]logEntry{}, sessions: map[string]bool{}}
 	st, err := load(a.path)
@@ -114,13 +136,9 @@ func newApp(dataDir, dlDir string) (*app, error) {
 		return nil, fmt.Errorf("loading %s: %w", a.path, err)
 	}
 	a.settings, a.networks = st.Settings, st.Networks
-	s := st.Settings
 	a.q = &queue.Queue{
-		Dir: dlDir, MaxActive: s.MaxActive, MaxAttempts: s.MaxAttempts,
-		OfferTimeout: time.Duration(s.OfferTimeoutSec) * time.Second,
-		Stall:        time.Duration(s.StallSec) * time.Second,
-		RetryBase:    time.Duration(s.RetryBaseSec) * time.Second,
-		Send:         a.send,
+		Dir:  dlDir,
+		Send: a.send,
 		Online: func(network string) bool {
 			c := a.irc.Client(network)
 			return c != nil && c.IsConnected()
@@ -130,6 +148,7 @@ func newApp(dataDir, dlDir string) (*app, error) {
 			a.hub.publish("download", d)
 		},
 	}
+	a.settings.apply(a.q)
 	a.irc = &irc.Manager{OnEvent: a.onIRC}
 	a.q.Restore(st.Downloads)
 	for _, n := range a.networks {
@@ -317,4 +336,17 @@ func (h *hub) unsubscribe(c chan []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.subs, c)
+}
+
+// writable creates dir if needed and checks files can be written in it.
+func writable(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".dccd-check-*")
+	if err != nil {
+		return err
+	}
+	f.Close()
+	return os.Remove(f.Name())
 }

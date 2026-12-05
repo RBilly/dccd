@@ -1,21 +1,35 @@
-import { useState } from "react"
-import { ArrowDownToLine, Download as DownloadIcon, LogOut, Server, Terminal } from "lucide-react"
+import { useEffect, useState } from "react"
+import { toast } from "sonner"
+import { ArrowDownToLine, Download as DownloadIcon, LogOut, Server, Settings as SettingsIcon, Terminal } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Toaster } from "@/components/ui/sonner"
 import { api, useDccd, type Dccd } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { parseIrcUrl, type IrcLink } from "@/lib/format"
 import { act } from "@/components/common"
 import { Login } from "@/components/login"
 import { DownloadsScreen } from "@/components/downloads"
 import { NetworksScreen } from "@/components/networks"
 import { ConsoleScreen } from "@/components/console"
+import { SettingsScreen } from "@/components/settings"
 
-type Screen = "downloads" | "networks" | "console"
+type Screen = "downloads" | "networks" | "console" | "settings"
 
 export default function App() {
   const s = useDccd()
   const [screen, setScreen] = useState<Screen>("downloads")
   const [consoleNet, setConsoleNet] = useState<string>()
+  const [link, setLink] = useState<IrcLink | null>(null)
+
+  // irc:// links arrive as /open?url=... (registered in Networks); after login if needed.
+  useEffect(() => {
+    if (!s.authed || location.pathname !== "/open") return
+    const l = parseIrcUrl(new URLSearchParams(location.search).get("url") ?? "")
+    history.replaceState(null, "", "/")
+    if (!l) { toast.error("That isn't an irc:// link"); return }
+    setLink(l)
+    setScreen("networks")
+  }, [s.authed])
 
   if (s.authed === null) return null
   if (!s.authed) return <><Login onLogin={s.reload} /><Toaster position="top-center" /></>
@@ -24,6 +38,7 @@ export default function App() {
     { id: "downloads", label: "Downloads", icon: DownloadIcon },
     { id: "networks", label: "Networks", icon: Server, dot: s.networks.some(n => !n.Disabled && !n.Connected) },
     { id: "console", label: "Console", icon: Terminal },
+    { id: "settings", label: "Settings", icon: SettingsIcon },
   ] as const
   const logout = () => act(api("POST", "/logout")).then(() => s.setAuthed(false))
 
@@ -34,13 +49,15 @@ export default function App() {
 
       <main className="min-w-0 flex-1 pb-20 lg:pb-0">
         {screen === "downloads" && <DownloadsScreen s={s} logout={logout} />}
-        {screen === "networks" && <NetworksScreen s={s} openConsole={n => { setConsoleNet(n); setScreen("console") }} />}
+        {screen === "networks" && <NetworksScreen s={s} link={link} clearLink={() => setLink(null)} onLink={setLink}
+          openConsole={n => { setConsoleNet(n); setScreen("console") }} />}
+        {screen === "settings" && <SettingsScreen s={s} />}
         {screen === "console" && <ConsoleScreen s={s} network={consoleNet} setNetwork={setConsoleNet} />}
       </main>
 
       {/* phone: bottom bar */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
-        <div className="mx-auto grid h-16 max-w-2xl grid-cols-3">
+        <div className="mx-auto grid h-16 max-w-2xl grid-cols-4">
           {tabs.map(t => (
             <button key={t.id} onClick={() => setScreen(t.id)} aria-current={screen === t.id ? "page" : undefined}
               className={cn("flex flex-col items-center justify-center gap-1 text-[11px]",

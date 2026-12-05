@@ -87,6 +87,14 @@ func (q *Queue) Kick() {
 	q.schedule()
 }
 
+// Update changes the queue's limits and timeouts while it runs.
+func (q *Queue) Update(f func(q *Queue)) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	f(q)
+	q.schedule()
+}
+
 // Add queues pack #n from bot. channel, if set, is joined before requesting.
 func (q *Queue) Add(network, bot, channel string, pack int) Download {
 	q.mu.Lock()
@@ -314,8 +322,9 @@ func (q *Queue) transfer(d *Download, offset int64) {
 	d.cancel = cancel
 	d.Received = offset
 	q.set(d, Transferring, "")
+	stall := q.Stall // read under the lock; Update may change it
 	go func() {
-		path, err := dcc.Download(ctx, d.offer, q.Dir, offset, q.Stall, func(n int64) {
+		path, err := dcc.Download(ctx, d.offer, q.Dir, offset, stall, func(n int64) {
 			q.mu.Lock()
 			defer q.mu.Unlock()
 			d.Received = n

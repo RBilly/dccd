@@ -82,3 +82,30 @@ export function readable(text: string): string {
   if (m) return m[1].toUpperCase() === "RESUME" ? `Asked to resume at ${size(+m[3])}` : `Resume accepted at ${size(+m[3])}`
   return text.replace(/^\s*\*\*\s*/, "").replace(/\s*\*\*\s*$/, "").replace(/^\[\*\]\s*/, "")
 }
+
+export interface IrcLink { host: string; port: number; tls: boolean; channel: string; key: string }
+
+/** Parses irc://host[:port]/[channel][?key] links (ircs:// or a "+port" means TLS). */
+export function parseIrcUrl(url: string): IrcLink | null {
+  const m = /^(ircs?):\/\/([^/:?#]+)(?::(\+?)(\d+))?\/?([^?]*)(?:\?(.*))?$/i.exec(url.trim())
+  if (!m) return null
+  const [, scheme, host, plus, port, path, key] = m
+  const tls = scheme.toLowerCase() === "ircs" || !!plus
+  let [channel, ...flags] = decodeURIComponent(path).split(",")
+  if (flags.includes("isnick") || flags.includes("isserver")) channel = ""
+  if (channel && !/^[#&+!]/.test(channel)) channel = `#${channel}`
+  return { host: host.toLowerCase(), port: port ? +port : tls ? 6697 : 6667, tls, channel, key: key ? decodeURIComponent(key) : "" }
+}
+
+/** Pack numbers as people type them: "12", "#12, 15", "20-22" (ranges up to 100). Null if anything else is in there. */
+export function parsePacks(s: string): number[] | null {
+  const out: number[] = []
+  for (const part of s.split(/[\s,]+/).filter(Boolean)) {
+    const m = /^#?(\d+)(?:-#?(\d+))?$/.exec(part)
+    if (!m) return null
+    const a = +m[1], b = m[2] ? +m[2] : a
+    if (b < a || b - a >= 100) return null
+    for (let n = a; n <= b; n++) out.push(n)
+  }
+  return out.length ? out : null
+}

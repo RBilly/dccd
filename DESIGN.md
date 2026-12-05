@@ -3,6 +3,7 @@
 Go single binary in Docker on a NAS; web UI for remote control.
 Single user, password from `DCCD_PASSWORD` (in-memory sessions, SameSite=Strict + Origin check).
 State in one `state.json` (networks, downloads, settings), atomic rewrite, saved every 5s when dirty.
+Settings (limits, timeouts) editable in the UI, applied live. Download folder only from DCCD_DOWNLOADS (Docker: the /downloads mount); the UI shows it read-only.
 Web UI: `web/` React + shadcn/ui (radix-nova) + Tailwind + lucide-react, built by Vite into
 `cmd/dccd/ui/dist` and embedded with go:embed. Mobile-first (bottom nav + drawers), follows OS dark mode.
 Build: `cd web && npm ci && npm run build`, then `go build ./cmd/dccd`. Dev: `npm run dev` proxies /api to :8080.
@@ -33,7 +34,21 @@ One active request per bot; global parallel limit.
 - `web/` React UI (screens: downloads + detail/add drawers, networks + form drawer, console, login).
   Desktop (lg ≥1024px): sidebar, list + detail panel, drawers from the right.
   Console: per-target view (network / channel / user); channel logs kept separately, 300 lines each, memory only.
-- Dockerfile, compose.yml (todo)
 
 ## Build order
-1. ~~DCC core~~ 2. ~~IRC network manager~~ 3. ~~queue + XDCC flow~~ 4. ~~state + web UI + auth~~ 5. irc:// handler, TLS, Docker
+1. ~~DCC core~~ 2. ~~IRC network manager~~ 3. ~~queue + XDCC flow~~ 4. ~~state + web UI + auth~~ 5. ~~irc:// handler, TLS, Docker~~
+
+## Run (Docker)
+`compose.yml` builds and runs it: put `DCCD_PASSWORD=...` in `.env`, set `user:` to the owner of `./data` and the
+downloads folder (`DOWNLOADS=/volume1/downloads` in `.env`), `docker compose up -d --build`.
+Image: static binary with the UI embedded + CA certs on `scratch`, ~12 MB, runs as non-root on a read-only root fs.
+Cross-build for an ARM NAS: `docker buildx build --platform linux/arm64 -t dccd .` (no emulation; Go cross-compiles).
+Only outbound connections are needed (active DCC: dccd connects to the bot), so only the web port is published.
+
+## irc:// links
+Networks screen has "Open irc:// links here" (`registerProtocolHandler` for irc and ircs → `/open?url=%s`).
+Browsers require HTTPS (or localhost); over plain http:// Chrome hides the API entirely, so the card explains the fix
+(TLS, or Chrome flag unsafely-treat-insecure-origin-as-secure). A paste box works everywhere, phones included. Set `DCCD_TLS_CERT`/`DCCD_TLS_KEY`, or put dccd behind a reverse proxy
+that sends `X-Forwarded-Proto: https` (keeps the session cookie `Secure`). Desktop browsers only; mobile Chrome lacks the API.
+Known host + new channel: confirm, then the channel is added and joined live (channel-only edits never reconnect,
+so bot queue positions survive). Unknown host: prefilled add-network form.

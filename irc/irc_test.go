@@ -83,6 +83,17 @@ func TestManagerAutojoinReconnectStop(t *testing.T) {
 	s.welcome()
 	s.expect("JOIN #a")
 
+	if !m.SetChannels("test", []Channel{{Name: "#b", Key: "k"}, {Name: "#c"}}) || m.SetChannels("nope", nil) {
+		t.Error("SetChannels result")
+	}
+	s.expect("JOIN #c")
+	s.expect("PART #a")
+	s.c.Close() // reconnect must use the new list
+	s = accept(t, ln)
+	s.welcome()
+	s.expect("JOIN #b k")
+	s.expect("JOIN #c")
+
 	if m.Client("test") == nil || m.Client("nope") != nil {
 		t.Error("Client lookup")
 	}

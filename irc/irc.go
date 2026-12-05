@@ -4,6 +4,8 @@ package irc
 import (
 	"context"
 	"log"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,10 +39,11 @@ type Manager struct {
 type conn struct {
 	c      *girc.Client
 	cancel context.CancelFunc
+	chans  []Channel // rejoined on every connect; guarded by Manager.mu
 }
 
 // Start connects n (replacing any running connection of the same name) and
-// keeps it connected, rejoining n.Channels after every reconnect.
+// keeps it connected, rejoining its channels after every reconnect.
 func (m *Manager) Start(n Network) {
 	m.Stop(n.Name)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -50,6 +53,7 @@ func (m *Manager) Start(n Network) {
 		cfg.SASL = &girc.SASLPlain{User: n.SASLUser, Pass: n.SASLPass}
 	}
 	c := girc.New(cfg)
+	k := &conn{c, cancel, n.Channels}
 	c.Handlers.Add(girc.CONNECTED, func(c *girc.Client, _ girc.Event) {
 		if ctx.Err() != nil { // stopped while we were still dialing/registering
 			c.Close()
@@ -58,12 +62,11 @@ func (m *Manager) Start(n Network) {
 		if n.NickServPass != "" {
 			c.Cmd.Message("NickServ", "IDENTIFY "+n.NickServPass)
 		}
-		for _, ch := range n.Channels {
-			if ch.Key != "" {
-				c.Cmd.JoinKey(ch.Name, ch.Key)
-			} else {
-				c.Cmd.Join(ch.Name)
-			}
+		m.mu.Lock()
+		chans := k.chans
+		m.mu.Unlock()
+		for _, ch := range chans {
+			join(c, ch)
 		}
 	})
 	if m.OnEvent != nil {
@@ -74,7 +77,7 @@ func (m *Manager) Start(n Network) {
 	if m.conns == nil {
 		m.conns = map[string]*conn{}
 	}
-	m.conns[n.Name] = &conn{c, cancel}
+	m.conns[n.Name] = k
 	m.mu.Unlock()
 
 	go func() {
@@ -120,4 +123,44 @@ func (m *Manager) Client(name string) *girc.Client {
 		return k.c
 	}
 	return nil
+}
+
+// SetChannels changes a running network's channel list without reconnecting:
+// new channels are joined now, dropped ones parted. Returns false if the
+// network isn't started.
+func (m *Manager) SetChannels(name string, chans []Channel) bool {
+	m.mu.Lock()
+	k := m.conns[name]
+	var old []Channel
+	if k != nil {
+		old, k.chans = k.chans, chans
+	}
+	m.mu.Unlock()
+	if k == nil {
+		return false
+	}
+	if k.c.IsConnected() {
+		has := func(l []Channel, c Channel) bool {
+			return slices.ContainsFunc(l, func(x Channel) bool { return strings.EqualFold(x.Name, c.Name) })
+		}
+		for _, c := range chans {
+			if !has(old, c) {
+				join(k.c, c)
+			}
+		}
+		for _, c := range old {
+			if !has(chans, c) {
+				k.c.Cmd.Part(c.Name)
+			}
+		}
+	}
+	return true
+}
+
+func join(c *girc.Client, ch Channel) {
+	if ch.Key != "" {
+		c.Cmd.JoinKey(ch.Name, ch.Key)
+	} else {
+		c.Cmd.Join(ch.Name)
+	}
 }

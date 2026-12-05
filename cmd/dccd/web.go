@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,6 +76,7 @@ func (a *app) routes(password string) http.Handler {
 		}
 	})
 	m.HandleFunc("PUT /api/networks/{name}", a.putNetwork)
+	m.HandleFunc("PUT /api/settings", a.putSettings)
 	m.HandleFunc("DELETE /api/networks/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		a.mu.Lock()
@@ -119,7 +121,7 @@ func (a *app) routes(password string) http.Handler {
 		a.sessions[token] = true
 		a.mu.Unlock()
 		http.SetCookie(w, &http.Cookie{Name: "dccd", Value: token, Path: "/", MaxAge: 30 * 24 * 3600,
-			HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
+			HttpOnly: true, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", SameSite: http.SameSiteStrictMode})
 		w.WriteHeader(http.StatusNoContent)
 	})
 	root.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +187,7 @@ func (a *app) getState(w http.ResponseWriter, r *http.Request) {
 		logs[k] = slices.Clone(v)
 	}
 	a.mu.Unlock()
-	writeJSON(w, map[string]any{"Downloads": a.q.List(), "Networks": nets, "Logs": logs, "Settings": a.settings})
+	writeJSON(w, map[string]any{"Downloads": a.q.List(), "Networks": nets, "Logs": logs, "Settings": a.settings, "DownloadDir": a.q.Dir})
 }
 
 func (a *app) events(w http.ResponseWriter, r *http.Request) {
@@ -259,19 +261,49 @@ func (a *app) putNetwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.Lock()
+	var old *irc.Network
 	if i := slices.IndexFunc(a.networks, func(x irc.Network) bool { return x.Name == n.Name }); i >= 0 {
+		prev := a.networks[i]
+		old = &prev
 		a.networks[i] = n
 	} else {
 		a.networks = append(a.networks, n)
 	}
 	a.mu.Unlock()
-	if n.Disabled {
+	switch {
+	case n.Disabled:
 		a.irc.Stop(n.Name)
-	} else {
+	case old != nil && !old.Disabled && sameServer(*old, n) && a.irc.SetChannels(n.Name, n.Channels):
+		// only the channel list changed: joined/parted live, bot queues survive
+	default:
 		a.irc.Start(n) // (re)connects with the new settings
 	}
 	a.dirty.Store(true)
 	a.hub.publish("network", n.Name)
+}
+
+// sameServer reports whether a and b differ at most in channels.
+func sameServer(a, b irc.Network) bool {
+	a.Channels, b.Channels = nil, nil
+	return reflect.DeepEqual(a, b)
+}
+
+func (a *app) putSettings(w http.ResponseWriter, r *http.Request) {
+	var s settings
+	if err := json.NewDecoder(r.Body).Decode(&s); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if min(s.MaxActive, s.MaxAttempts, s.OfferTimeoutSec, s.StallSec, s.RetryBaseSec) < 1 {
+		http.Error(w, "Numbers must be 1 or more", http.StatusBadRequest)
+		return
+	}
+	a.mu.Lock()
+	a.settings = s
+	a.mu.Unlock()
+	a.q.Update(s.apply)
+	a.dirty.Store(true)
+	a.hub.publish("settings", s)
 }
 
 func (a *app) hasNetwork(name string) bool {

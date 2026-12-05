@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { toast } from "sonner"
+import { Label } from "@/components/ui/label"
 import { Unauthorized } from "@/lib/api"
 
 /** Runs an API call, toasting failures (and the success message, if given). */
@@ -35,4 +36,15 @@ export function useConfirm(timeout = 3000) {
       setTimeout(() => setArmed(false), timeout)
     },
   }
+}
+
+/** A labelled form control with a line explaining what it's for. */
+export function Field({ id, label, help, children }: { id: string; label: string; help?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      {children}
+      {help && <p className="text-xs text-muted-foreground">{help}</p>}
+    </div>
+  )
 }

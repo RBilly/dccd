@@ -43,7 +43,9 @@ export interface Network {
  *  Logs are keyed "network" (server + private) or "network #channel". */
 export interface LogEntry { Time: string; From: string; To: string; Text: string }
 
-export interface Settings { MaxActive: number; MaxAttempts: number; OfferTimeoutSec: number }
+export interface Settings {
+  MaxActive: number; MaxAttempts: number; OfferTimeoutSec: number; StallSec: number; RetryBaseSec: number
+}
 
 export class Unauthorized extends Error {}
 
@@ -65,7 +67,8 @@ export function useDccd() {
   const [downloads, setDownloads] = useState<Map<number, Download>>(new Map())
   const [networks, setNetworks] = useState<Network[]>([])
   const [logs, setLogs] = useState<Record<string, LogEntry[]>>({})
-  const [settings, setSettings] = useState<Settings>({ MaxActive: 3, MaxAttempts: 5, OfferTimeoutSec: 120 })
+  const [settings, setSettings] = useState<Settings>({ MaxActive: 3, MaxAttempts: 5, OfferTimeoutSec: 120, StallSec: 120, RetryBaseSec: 30 })
+  const [downloadDir, setDownloadDir] = useState("")
   const [speeds, setSpeeds] = useState<Record<number, number>>({})
   const [authed, setAuthed] = useState<boolean | null>(null)
   const [live, setLive] = useState(false)
@@ -73,11 +76,12 @@ export function useDccd() {
 
   const load = useCallback(async () => {
     try {
-      const s = await api<{ Downloads: Download[]; Networks: Network[]; Logs: Record<string, LogEntry[]>; Settings: Settings }>("GET", "/api/state")
+      const s = await api<{ Downloads: Download[]; Networks: Network[]; Logs: Record<string, LogEntry[]>; Settings: Settings; DownloadDir: string }>("GET", "/api/state")
       setDownloads(new Map(s.Downloads.map(d => [d.ID, d])))
       setNetworks(s.Networks)
       setLogs(s.Logs ?? {})
       setSettings(s.Settings)
+      setDownloadDir(s.DownloadDir)
       setAuthed(true)
     } catch (e) {
       if (e instanceof Unauthorized) setAuthed(false)
@@ -105,7 +109,7 @@ export function useDccd() {
       } else if (kind === "log") {
         const { Key: net, Entry } = data as { Key: string; Entry: LogEntry }
         setLogs(prev => ({ ...prev, [net]: [...(prev[net] ?? []), Entry].slice(-LOG_LINES) }))
-      } else if (kind === "network") {
+      } else if (kind === "network" || kind === "settings") {
         load()
       }
     }
@@ -126,7 +130,7 @@ export function useDccd() {
     }
   }
 
-  return { downloads: [...downloads.values()], networks, logs, settings, speeds, authed, setAuthed, live, reload: load }
+  return { downloads: [...downloads.values()], networks, logs, settings, downloadDir, speeds, authed, setAuthed, live, reload: load }
 }
 
 export type Dccd = ReturnType<typeof useDccd>

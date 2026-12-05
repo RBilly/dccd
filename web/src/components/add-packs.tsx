@@ -1,16 +1,18 @@
 import { useEffect, useState } from "react"
-import { CircleCheck, CircleX, ListPlus } from "lucide-react"
+import { ClipboardPaste, FolderOpen, ListPlus, Plus, X } from "lucide-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import { Sheet } from "./sheet"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Textarea } from "@/components/ui/textarea"
 import { api, type Dccd } from "@/lib/api"
-import { busy, name, parseRequest } from "@/lib/format"
+import { busy, name, parsePacks, parseRequest } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { act } from "./common"
+import { act, Field } from "./common"
+
+type Req = { bot: string; pack: number }
 
 export function AddPacks({ s, open, onOpenChange, initialNetwork, initialChannel }: {
   s: Dccd
@@ -21,7 +23,9 @@ export function AddPacks({ s, open, onOpenChange, initialNetwork, initialChannel
 }) {
   const [network, setNetwork] = useState("")
   const [channel, setChannel] = useState("")
-  const [text, setText] = useState("")
+  const [bot, setBot] = useState("")
+  const [packs, setPacks] = useState("")
+  const [added, setAdded] = useState<Req[]>([]) // from pastes and "Add another bot"
 
   useEffect(() => {
     if (!open) return
@@ -29,85 +33,135 @@ export function AddPacks({ s, open, onOpenChange, initialNetwork, initialChannel
     if (initialChannel !== undefined) setChannel(initialChannel)
   }, [open, initialNetwork, initialChannel, s.networks])
 
-  const lines = text.split("\n").filter(l => l.trim())
-  const parsed = lines.map(l => ({ line: l, req: parseRequest(l) }))
-  const good = parsed.filter(p => p.req).length
+  // What's typed in the fields counts without an extra step.
+  const nums = packs.trim() ? parsePacks(packs) : null
+  const typed: Req[] = bot.trim() && nums ? nums.map(pack => ({ bot: bot.trim(), pack })) : []
+  const all = [...added, ...typed]
+  const knownBots = [...new Set(s.downloads.filter(d => d.Network === network).map(d => d.Bot))]
 
-  /** What a new request from bot will wait behind, if anything. */
-  function waitsFor(bot: string, index: number): string {
-    const lc = bot.toLowerCase()
+  /** What a new request will wait behind, if anything: one pack at a time per bot. */
+  function waitsFor(r: Req, index: number): string {
+    const lc = r.bot.toLowerCase()
     const sending = s.downloads.find(d => d.Network === network && d.Bot.toLowerCase() === lc && busy(d))
-    const earlier = parsed.slice(0, index).filter(p => p.req?.bot.toLowerCase() === lc).length
     if (sending) return `after ${name(sending)}`
-    if (earlier) return `after #${parsed.slice(0, index).reverse().find(p => p.req?.bot.toLowerCase() === lc)!.req!.pack}`
-    return ""
+    const before = all.slice(0, index).reverse().find(x => x.bot.toLowerCase() === lc)
+    return before ? `after #${before.pack}` : ""
   }
 
-  async function submit() {
-    const ok = await act(api<{ Added: number }>("POST", "/api/downloads", { Network: network, Channel: channel, Lines: text }),
-      `Queued ${good} pack${good === 1 ? "" : "s"}`)
-    if (ok) { setText(""); onOpenChange(false) }
+  /** Pasting "/msg Bot xdcc send #12" lines anywhere in the form adds them all. */
+  function onPaste(e: React.ClipboardEvent) {
+    const lines = e.clipboardData.getData("text").split(/\r?\n/).filter(l => l.trim())
+    const reqs = lines.map(parseRequest).filter(r => r !== null)
+    if (!reqs.length) return // ordinary paste, e.g. a bot name
+    e.preventDefault()
+    setAdded(prev => [...prev, ...reqs.filter(r => !prev.some(p => p.bot === r.bot && p.pack === r.pack))])
+    const skipped = lines.length - reqs.length
+    if (skipped) toast.warning(`Skipped ${skipped} line${skipped > 1 ? "s" : ""} that ${skipped > 1 ? "aren't pack requests" : "isn't a pack request"}`)
+  }
+
+  function addAnother() {
+    setAdded(prev => [...prev, ...typed])
+    setBot(""); setPacks("")
+  }
+
+  function remove(i: number) {
+    if (i < added.length) setAdded(prev => prev.filter((_, j) => j !== i))
+    else setPacks("") // a typed one
+  }
+
+  async function submit(e?: React.FormEvent) {
+    e?.preventDefault()
+    if (!all.length || !network) return
+    const Lines = all.map(r => `/msg ${r.bot} xdcc send #${r.pack}`).join("\n")
+    const ok = await act(api("POST", "/api/downloads", { Network: network, Channel: channel, Lines }),
+      `Queued ${all.length} pack${all.length === 1 ? "" : "s"}`)
+    if (ok) { setAdded([]); setPacks(""); onOpenChange(false) }
   }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-          <DrawerHeader>
-            <DrawerTitle>Add packs</DrawerTitle>
-            <DrawerDescription>Paste the request lines from a pack list, one per line.</DrawerDescription>
-          </DrawerHeader>
+      <form onSubmit={submit} onPaste={onPaste}>
+        <DrawerHeader>
+          <DrawerTitle>Add packs</DrawerTitle>
+          <DrawerDescription>Enter the bot and pack numbers from a pack list.</DrawerDescription>
+        </DrawerHeader>
 
-          {s.networks.length === 0 ? (
-            <p className="px-4 pb-6 text-sm text-muted-foreground">Add a network first, on the Networks screen.</p>
-          ) : (
-            <div className="space-y-4 px-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <Label>Network</Label>
-                  <Select value={network} onValueChange={setNetwork}>
-                    <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {s.networks.map(n => (
-                        <SelectItem key={n.Name} value={n.Name}>
-                          <span className={cn("size-2 rounded-full", n.Connected ? "bg-emerald-500" : "bg-destructive")} />{n.Name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="add-channel">Join channel first</Label>
-                  <Input id="add-channel" placeholder="#channel, optional" value={channel} onChange={e => setChannel(e.target.value)} />
-                </div>
-              </div>
+        {s.networks.length === 0 ? (
+          <p className="px-4 pb-6 text-sm text-muted-foreground">Add a network first, on the Networks screen.</p>
+        ) : (
+          <div className="space-y-4 px-4">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
+              <Field id="add-bot" label="Bot">
+                <Input id="add-bot" list="add-bots" placeholder="Bot|01" autoCapitalize="off" spellCheck={false} autoComplete="off"
+                  value={bot} onChange={e => setBot(e.target.value)} />
+                <datalist id="add-bots">{knownBots.map(b => <option key={b} value={b} />)}</datalist>
+              </Field>
+              <Field id="add-packs" label="Pack numbers">
+                <Input id="add-packs" placeholder="12" inputMode="text" autoComplete="off" aria-invalid={!!packs.trim() && !nums}
+                  value={packs} onChange={e => setPacks(e.target.value)} />
+              </Field>
+            </div>
+            <p className="-mt-2 text-xs text-muted-foreground">
+              {packs.trim() && !nums ? <span className="text-destructive">Use numbers like 12, 15, 20-22 (ranges up to 100 packs).</span>
+                : "Several packs: 12, 15, 20-22."}
+            </p>
+
+            <div className="flex items-start gap-2 rounded-lg bg-muted/50 p-3 text-xs text-muted-foreground">
+              <ClipboardPaste className="size-4 shrink-0" />
+              <span>Copied <span className="font-mono">/msg Bot xdcc send #12</span> lines from a pack list? Paste them anywhere in this form; any number of lines and bots.</span>
+            </div>
+
+            {all.length > 0 && (
               <div className="space-y-1.5">
-                <Label htmlFor="add-lines">Requests</Label>
-                <Textarea id="add-lines" rows={4} className="font-mono text-[13px]" autoFocus
-                  placeholder="/msg Bot|01 xdcc send #12" value={text} onChange={e => setText(e.target.value)} />
-              </div>
-              {parsed.length > 0 && (
-                <ul className="space-y-1.5 text-sm">
-                  {parsed.map(({ line, req }, i) => req ? (
-                    <li key={i} className="flex items-center gap-2">
-                      <CircleCheck className="size-4 shrink-0 text-emerald-600" />
-                      <span className="shrink-0">Pack #{req.pack} from {req.bot}</span>
-                      <span className="ml-auto min-w-0 truncate text-xs text-muted-foreground">{waitsFor(req.bot, i)}</span>
-                    </li>
-                  ) : (
-                    <li key={i} className="flex items-center gap-2 text-muted-foreground">
-                      <CircleX className="size-4 shrink-0 text-destructive" />
-                      <span className="truncate">Skipped, not a pack request: {line}</span>
+                <div className="flex items-center justify-between">
+                  <Label>To queue</Label>
+                  {typed.length > 0 && <Button type="button" variant="ghost" size="sm" onClick={addAnother}><Plus />Add another bot</Button>}
+                </div>
+                <ul className="divide-y rounded-lg border text-sm">
+                  {all.map((r, i) => (
+                    <li key={`${r.bot}#${r.pack}#${i}`} className="flex items-center gap-2 py-1.5 pr-1 pl-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate">Pack #{r.pack} <span className="text-muted-foreground">from {r.bot}</span></div>
+                        {waitsFor(r, i) && <div className="truncate text-xs text-muted-foreground">Starts {waitsFor(r, i)}</div>}
+                      </div>
+                      <Button type="button" variant="ghost" size="icon-sm" aria-label={`Don't queue pack #${r.pack}`} onClick={() => remove(i)}><X /></Button>
                     </li>
                   ))}
                 </ul>
-              )}
-            </div>
-          )}
+              </div>
+            )}
 
-          <DrawerFooter>
-            <Button size="lg" disabled={!good || !network} onClick={submit}>
-              <ListPlus />{good ? `Queue ${good} pack${good === 1 ? "" : "s"}` : "Nothing to queue yet"}
-            </Button>
-          </DrawerFooter>
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
+              <div className="space-y-1.5">
+                <Label>Network</Label>
+                <Select value={network} onValueChange={setNetwork}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {s.networks.map(n => (
+                      <SelectItem key={n.Name} value={n.Name}>
+                        <span className={cn("size-2 rounded-full", n.Connected ? "bg-emerald-500" : "bg-destructive")} />{n.Name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <Field id="add-channel" label="Join channel first">
+                <Input id="add-channel" placeholder="optional" autoCapitalize="off" value={channel} onChange={e => setChannel(e.target.value)} />
+              </Field>
+            </div>
+            <p className="-mt-2 text-xs text-muted-foreground">Some bots only send to people in their channel.</p>
+          </div>
+        )}
+
+        <DrawerFooter>
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <FolderOpen className="size-3.5 shrink-0" /><span className="truncate">Saved to <span className="font-mono">{s.downloadDir}</span></span>
+          </p>
+          <Button size="lg" type="submit" disabled={!all.length || !network}>
+            <ListPlus />{all.length ? `Queue ${all.length} pack${all.length === 1 ? "" : "s"}` : "Enter a bot and a pack number"}
+          </Button>
+        </DrawerFooter>
+      </form>
     </Sheet>
   )
 }

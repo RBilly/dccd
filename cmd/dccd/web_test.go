@@ -1,6 +1,7 @@
 package main
 
 import (
+	"dccd/irc"
 	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
@@ -65,6 +66,12 @@ func TestServerEndToEnd(t *testing.T) {
 		t.Errorf("remove: %d", r.StatusCode)
 	}
 
+	if r := do("PUT", "/api/settings", `{"MaxActive":0,"MaxAttempts":1,"OfferTimeoutSec":1,"StallSec":1,"RetryBaseSec":1}`); r.StatusCode != 400 {
+		t.Errorf("zero limit accepted: %d", r.StatusCode)
+	}
+	if r := do("PUT", "/api/settings", `{"MaxActive":2,"MaxAttempts":5,"OfferTimeoutSec":60,"StallSec":60,"RetryBaseSec":30}`); r.StatusCode != 200 {
+		t.Fatalf("put settings: %d", r.StatusCode)
+	}
 	// Restart from the saved file: network and remaining download survive.
 	a.save()
 	a.irc.Stop("test")
@@ -78,8 +85,8 @@ func TestServerEndToEnd(t *testing.T) {
 		got, _ := json.Marshal(map[string]any{"nets": b.networks, "dls": ds})
 		t.Fatalf("state after restart: %s", got)
 	}
-	if b.settings.MaxActive != 3 {
-		t.Errorf("default settings not applied: %+v", b.settings)
+	if b.settings.MaxActive != 2 || b.q.MaxActive != 2 {
+		t.Errorf("settings after restart: %+v", b.settings)
 	}
 }
 
@@ -106,5 +113,18 @@ func TestLogKey(t *testing.T) {
 		if got := logKey(c[0], c[1]); got != c[2] {
 			t.Errorf("logKey(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
 		}
+	}
+}
+
+func TestSameServer(t *testing.T) {
+	a := irc.Network{Name: "n", Host: "h", Port: 6697, Nick: "me", Channels: []irc.Channel{{Name: "#a"}}}
+	b := a
+	b.Channels = []irc.Channel{{Name: "#b"}}
+	if !sameServer(a, b) {
+		t.Error("channel-only change must not reconnect")
+	}
+	b.Nick = "other"
+	if sameServer(a, b) {
+		t.Error("nick change must reconnect")
 	}
 }
