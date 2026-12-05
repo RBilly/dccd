@@ -1,0 +1,136 @@
+# PackRate
+
+A download manager for XDCC bots on IRC that runs on your NAS or server and works from any browser, phone included.
+It stays connected to your IRC networks and downloads packs in the background, so you don't need an IRC client open.
+
+- Search packs across networks (via xdcc.eu) and get them in one tap
+- Queue packs by bot and pack number, or paste `/msg Bot xdcc send #12` lines
+- Waits its turn when a bot's slots are full, retries on failure, resumes partial files
+- Shows a poster for movies and series while they download
+- Notifies you when a download finishes
+- One small Docker image (about 13 MB), one password
+
+The project is called `dccd` in code, the Docker image and settings; PackRate is the name you see in the app.
+
+## Run with Docker Compose
+
+You need Docker with the Compose plugin (Synology Container Manager, Unraid, TrueNAS and Portainer all work).
+
+1. Make a folder for PackRate and put [`compose.yml`](compose.yml) in it.
+2. Next to it, create a file named `.env` with a long random password:
+
+   ```sh
+   echo "DCCD_PASSWORD=$(openssl rand -base64 24)" > .env
+   ```
+
+   To keep downloads somewhere other than `./downloads`, add a line such as `DOWNLOADS=/volume1/media/xdcc`.
+3. Create the two folders PackRate writes to, and find out which user owns them:
+
+   ```sh
+   mkdir -p data downloads
+   id    # prints uid=1000(you) gid=100(users) ...
+   ```
+
+   Put those numbers in the `user:` line of `compose.yml` (for example `user: "1000:100"`).
+   PackRate runs as that user, so the files it downloads belong to you.
+4. Start it:
+
+   ```sh
+   docker compose up -d
+   ```
+
+5. Open `http://<your-nas>:8080` and log in with the password from `.env`.
+
+Then add a network on the Networks screen, and search or add packs.
+
+### Getting the image
+
+Images are published to GitHub Container Registry by the [image workflow](.github/workflows/image.yml)
+for `linux/amd64` and `linux/arm64`:
+
+| Tag | What |
+|---|---|
+| `ghcr.io/rbilly/dccd:latest` | Latest build of the default branch |
+| `ghcr.io/rbilly/dccd:1.2.3` | A release (`v1.2.3` git tag) |
+| `ghcr.io/rbilly/dccd:<branch>` | Latest build of a branch |
+
+While the repository is private, the image is private too. Either make the package public
+(GitHub → your profile → Packages → dccd → Package settings → Change visibility), or log in once on the machine that pulls it
+with a [personal access token](https://github.com/settings/tokens) that has the `read:packages` scope:
+
+```sh
+echo <token> | docker login ghcr.io -u <github-user> --password-stdin
+```
+
+### Updating
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+Downloads in progress continue from where they stopped after the restart. You'll need to log in again.
+
+### Without Compose
+
+```sh
+docker run -d --name dccd --restart unless-stopped \
+  -p 8080:8080 -e DCCD_PASSWORD='...' \
+  --user 1000:1000 --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  -v "$PWD/data:/data" -v "$PWD/downloads:/downloads" \
+  ghcr.io/rbilly/dccd:latest
+```
+
+## Settings
+
+Set with environment variables (in `compose.yml` or `.env`). Everything else, such as how many downloads run at once,
+is in the app under Settings.
+
+| Variable | Default (Docker) | What |
+|---|---|---|
+| `DCCD_PASSWORD` | required | Password for the web page |
+| `DCCD_ADDR` | `:8080` | Address and port to listen on |
+| `DCCD_DATA` | `/data` | Folder for `state.json` (networks, queue, settings) |
+| `DCCD_DOWNLOADS` | `/downloads` | Where files are saved; in Docker, mount your folder there instead |
+| `DCCD_TLS_CERT`, `DCCD_TLS_KEY` | unset | PEM certificate and key files: serve HTTPS directly |
+
+PackRate only makes outgoing connections (to IRC servers and the bots sending files), so the web port is the only one to publish.
+
+## HTTPS and access from outside
+
+Over plain `http://` the password and login cookie travel unencrypted, and browsers turn off notifications
+and `irc://` link handling. On your home network that's usually acceptable; otherwise:
+
+- **From outside your home:** use a VPN such as Tailscale or WireGuard rather than forwarding the port on your router.
+- **HTTPS:** put PackRate behind your NAS's reverse proxy with a Let's Encrypt certificate (the proxy must send
+  `X-Forwarded-Proto: https`), or set `DCCD_TLS_CERT` and `DCCD_TLS_KEY`.
+
+What's built in: a login lasts one hour and is renewed while you use the page; after 3 wrong passwords an address waits,
+doubling up to 15 minutes; saved IRC passwords are never sent back to the browser. Downloads continue whether or not
+anyone is logged in.
+
+## Build from source
+
+With Docker, for the machine you're on or for another one:
+
+```sh
+docker build -t ghcr.io/rbilly/dccd:latest .
+docker buildx build --platform linux/arm64 -t dccd:arm64 .   # e.g. for an ARM NAS, no emulation needed
+```
+
+Without Docker you need Go 1.27 and Node.js 24:
+
+```sh
+cd web && npm ci && npm run build && cd ..   # builds the web page into cmd/dccd/ui/dist
+go build ./cmd/dccd                          # one binary with the page embedded
+DCCD_PASSWORD=secret ./dccd                  # data in ./data, files in ./downloads
+```
+
+### Development
+
+```sh
+go test ./...                     # server
+cd web && npm run dev             # page with live reload; proxies the API to a dccd running on :8080
+cd web && npm run check           # parser checks
+```
+
+[DESIGN.md](DESIGN.md) describes how it works inside.

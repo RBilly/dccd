@@ -1,15 +1,15 @@
 # DCCD_PASSWORD goes in a .env file next to this one (never commit it).
+# Uses the published image; to build from source instead: docker build -t ghcr.io/rbilly/dccd:latest .
 services:
   dccd:
-    build: .
-    image: dccd
+    image: ghcr.io/rbilly/dccd:latest
     restart: unless-stopped
     user: "1000:1000" # owner of the two host folders below (`id` on the NAS)
     ports:
       - "8080:8080"
     environment:
       DCCD_PASSWORD: ${DCCD_PASSWORD:?put DCCD_PASSWORD=... in .env}
-      # HTTPS without a reverse proxy (needed for irc:// links); put the PEM files in ./data
+      # HTTPS without a reverse proxy (needed for irc:// links and notifications); put the PEM files in ./data
       # DCCD_TLS_CERT: /data/cert.pem
       # DCCD_TLS_KEY: /data/key.pem
     volumes:

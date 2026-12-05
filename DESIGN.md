@@ -39,8 +39,8 @@ One active request per bot; global parallel limit.
 1. ~~DCC core~~ 2. ~~IRC network manager~~ 3. ~~queue + XDCC flow~~ 4. ~~state + web UI + auth~~ 5. ~~irc:// handler, TLS, Docker~~
 
 ## Run (Docker)
-`compose.yml` builds and runs it: put `DCCD_PASSWORD=...` in `.env`, set `user:` to the owner of `./data` and the
-downloads folder (`DOWNLOADS=/volume1/downloads` in `.env`), `docker compose up -d --build`.
+`compose.yml` runs the published image (ghcr.io/rbilly/dccd, built by .github/workflows/image.yml for amd64+arm64; see README): put `DCCD_PASSWORD=...` in `.env`, set `user:` to the owner of `./data` and the
+downloads folder (`DOWNLOADS=/volume1/downloads` in `.env`), `docker compose up -d`.
 Image: static binary with the UI embedded + CA certs on `scratch`, ~12 MB, runs as non-root on a read-only root fs.
 Cross-build for an ARM NAS: `docker buildx build --platform linux/arm64 -t dccd .` (no emulation; Go cross-compiles).
 Only outbound connections are needed (active DCC: dccd connects to the bot), so only the web port is published.
