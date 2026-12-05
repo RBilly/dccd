@@ -54,14 +54,6 @@ for `linux/amd64` and `linux/arm64`:
 | `ghcr.io/rbilly/dccd:1.2.3` | A release (`v1.2.3` git tag) |
 | `ghcr.io/rbilly/dccd:<branch>` | Latest build of a branch |
 
-While the repository is private, the image is private too. Either make the package public
-(GitHub → your profile → Packages → dccd → Package settings → Change visibility), or log in once on the machine that pulls it
-with a [personal access token](https://github.com/settings/tokens) that has the `read:packages` scope:
-
-```sh
-echo <token> | docker login ghcr.io -u <github-user> --password-stdin
-```
-
 ### Updating
 
 ```sh
