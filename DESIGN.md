@@ -1,7 +1,7 @@
 # dccd (shown in the app as PackRate) — headless DCC/XDCC download manager
 
 Go single binary in Docker on a NAS; web UI for remote control.
-Single user, password from `DCCD_PASSWORD` (in-memory sessions, SameSite=Strict + Origin check).
+Single user, password from `DCCD_PASSWORD`. Sessions in memory, 1 h, renewed (new token) by the page on user activity at most every 10 min; idle = logged out, SSE stream closes so the page shows login. Downloads never depend on a session. Wrong passwords: 3 free per address (IPv6 per /64), then 1 s doubling up to 15 min. SameSite=Strict + Origin check, CSP + no framing. IRC passwords are write-only (state only says whether one is saved; empty on save keeps it).
 State in one `state.json` (networks, downloads, settings), atomic rewrite, saved every 5s when dirty.
 Settings (limits, timeouts) editable in the UI, applied live. Download folder only from DCCD_DOWNLOADS (Docker: the /downloads mount); the UI shows it read-only.
 Web UI: `web/` React + shadcn/ui (radix-nova) + Tailwind + lucide-react, built by Vite into

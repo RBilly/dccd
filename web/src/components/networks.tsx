@@ -14,7 +14,7 @@ import { act, Field, ScreenHeader, useConfirm } from "./common"
 
 const blank: Network = {
   Name: "", Host: "", Port: 6697, TLS: true, Nick: "", SASLUser: "", SASLPass: "", NickServPass: "",
-  Channels: [], Disabled: false, Connected: false, CurrentNick: "", Joined: null,
+  Channels: [], Disabled: false, Connected: false, CurrentNick: "", Joined: null, HasSASLPass: false, HasNickServPass: false,
 }
 
 /** A new network for a server you found (irc:// link, search result): name guessed, your usual nick filled in. */
@@ -26,8 +26,9 @@ export function prefilled(s: Dccd, link: IrcLink): Network {
   }
 }
 
-const save = (n: Network) => {
-  const { Name, Connected: _c, CurrentNick: _n, Joined: _j, ...body } = n
+// Empty password fields keep the saved ones; Forget* clears them.
+const save = (n: Network & { ForgetSASLPass?: boolean; ForgetNickServPass?: boolean }) => {
+  const { Name, Connected: _c, CurrentNick: _n, Joined: _j, HasSASLPass: _hs, HasNickServPass: _hn, ...body } = n
   return api("PUT", `/api/networks/${encodeURIComponent(Name)}`, body)
 }
 
@@ -134,12 +135,14 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose }: {
 }) {
   const [n, setN] = useState<Network>(blank)
   const [chans, setChans] = useState("")
+  const [forget, setForget] = useState({ SASLPass: false, NickServPass: false })
   const del = useConfirm()
   const isNew = !!network && !s.networks.some(x => x.Name === network.Name)
 
   useEffect(() => {
     if (!network) return
     setN(network)
+    setForget({ SASLPass: false, NickServPass: false })
     setChans((network.Channels ?? []).map(c => `${c.Name} ${c.Key}`.trim()).join("\n"))
   }, [network])
 
@@ -149,12 +152,28 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose }: {
     e.preventDefault()
     const Channels = chans.split("\n").map(l => l.trim().split(/\s+/)).filter(p => p[0])
       .map(([name, Key = ""]) => ({ Name: name.startsWith("#") ? name : `#${name}`, Key }))
-    if (await act(save({ ...n, Channels }), isNew ? `Added ${n.Name}, connecting` : `Saved ${n.Name}`)) { onSaved?.({ ...n, Channels }); onClose() }
+    const body = { ...n, Channels, ForgetSASLPass: forget.SASLPass && !n.SASLPass, ForgetNickServPass: forget.NickServPass && !n.NickServPass }
+    if (await act(save(body),isNew ? `Added ${n.Name}, connecting` : `Saved ${n.Name}`)) { onSaved?.({ ...n, Channels }); onClose() }
   }
 
   const text = (k: "Host" | "Nick" | "SASLUser" | "SASLPass" | "NickServPass", extra: React.ComponentProps<typeof Input> = {}) => (
     <Input id={`net-${k}`} value={n[k]} onChange={e => set(k, e.target.value)} autoCapitalize="off" spellCheck={false} {...extra} />
   )
+  // Saved passwords stay on the server: the field starts empty, and empty keeps the saved one.
+  const secret = (k: "SASLPass" | "NickServPass") => {
+    const saved = n[k === "SASLPass" ? "HasSASLPass" : "HasNickServPass"] && !forget[k]
+    return (
+      <>
+        {text(k, { type: "password", autoComplete: "new-password", placeholder: saved ? "Saved" : "" })}
+        {n[k === "SASLPass" ? "HasSASLPass" : "HasNickServPass"] && !n[k] && (
+          <button type="button" className="text-xs text-muted-foreground underline underline-offset-2"
+            onClick={() => setForget(f => ({ ...f, [k]: !f[k] }))}>
+            {forget[k] ? "Removed when you save. Undo" : "Remove saved password"}
+          </button>
+        )}
+      </>
+    )
+  }
   const heading = (title: string, sub?: string) => (
     <div><h3 className="text-sm font-medium">{title}</h3>{sub && <p className="text-xs text-muted-foreground">{sub}</p>}</div>
   )
@@ -203,11 +222,11 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose }: {
             {heading("Account (optional)", "Only if you registered your nick. Some bots only serve registered users. Fill in SASL or NickServ, not both.")}
             <div className="grid grid-cols-2 gap-3">
               <Field id="net-SASLUser" label="SASL account">{text("SASLUser", { autoComplete: "off" })}</Field>
-              <Field id="net-SASLPass" label="SASL password">{text("SASLPass", { type: "password", autoComplete: "new-password" })}</Field>
+              <Field id="net-SASLPass" label="SASL password">{secret("SASLPass")}</Field>
             </div>
             <p className="-mt-2 text-xs text-muted-foreground">Logs in while connecting. Preferred when the network supports it.</p>
             <Field id="net-NickServPass" label="NickServ password" help="Sent to NickServ right after connecting, for networks without SASL.">
-              {text("NickServPass", { type: "password", autoComplete: "new-password" })}
+              {secret("NickServPass")}
             </Field>
           </section>
 

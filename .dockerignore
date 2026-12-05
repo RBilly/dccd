@@ -5,6 +5,7 @@
 !dcc/
 !irc/
 !queue/
+!search/
 !web/
 **/node_modules
 cmd/dccd/ui/dist

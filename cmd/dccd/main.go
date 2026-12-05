@@ -75,7 +75,7 @@ type app struct {
 	settings settings
 	networks []irc.Network
 	logs     map[string][]logEntry
-	sessions map[string]bool
+	guard    *guard // set by routes
 }
 
 func main() {
@@ -132,7 +132,7 @@ func newApp(dataDir, dlDir string) (*app, error) {
 	if err != nil {
 		return nil, fmt.Errorf("download folder %s: %w", dlDir, err)
 	}
-	a := &app{path: filepath.Join(dataDir, "state.json"), logs: map[string][]logEntry{}, sessions: map[string]bool{}}
+	a := &app{path: filepath.Join(dataDir, "state.json"), logs: map[string][]logEntry{}}
 	st, err := load(a.path)
 	if err != nil {
 		return nil, fmt.Errorf("loading %s: %w", a.path, err)

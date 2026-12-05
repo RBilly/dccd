@@ -18,6 +18,7 @@ COPY cmd cmd
 COPY dcc dcc
 COPY irc irc
 COPY queue queue
+COPY search search
 COPY --from=web /src/cmd/dccd/ui/dist cmd/dccd/ui/dist
 ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \

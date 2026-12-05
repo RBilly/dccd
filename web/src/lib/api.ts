@@ -39,6 +39,8 @@ export interface Network {
   Connected: boolean
   CurrentNick: string
   Joined: string[] | null
+  HasSASLPass: boolean // saved passwords never come back from the server, only whether one is set
+  HasNickServPass: boolean
 }
 
 /** From is "" for what we sent, "*" for server notices, else the sender's nick.
@@ -94,11 +96,19 @@ export function useDccd() {
 
   useEffect(() => { load() }, [load])
 
+  useSessionRefresh(authed, setAuthed)
+
+  const [stream, setStream] = useState(0) // bumped to open a new event stream
   useEffect(() => {
     if (!authed) return
     const es = new EventSource("/api/events")
     es.onopen = () => { setLive(true); load() } // full reload covers anything missed while disconnected
-    es.onerror = () => setLive(false)
+    es.onerror = () => {
+      setLive(false)
+      // The server ends the stream when the session does; the browser's reconnect then gets a 401
+      // and gives up. load() turns that 401 into the login screen; otherwise try again shortly.
+      if (es.readyState === EventSource.CLOSED) load().then(() => setTimeout(() => setStream(n => n + 1), 3000))
+    }
     es.onmessage = ev => {
       const { kind, data } = JSON.parse(ev.data)
       if (kind === "download") {
@@ -122,7 +132,7 @@ export function useDccd() {
       }
     }
     return () => es.close()
-  }, [authed, load])
+  }, [authed, load, stream])
 
   function trackSpeed(d: Download) {
     const now = Date.now(), p = last.current[d.ID]
@@ -142,6 +152,26 @@ export function useDccd() {
 }
 
 export type Dccd = ReturnType<typeof useDccd>
+
+const REFRESH_EVERY = 10 * 60_000 // well inside the server's 1 h session
+
+/** Keeps the session alive while someone is using the page: after a tap, click, key or scroll,
+ *  the session is renewed (at most every 10 min). An hour without any of those and the server
+ *  ends it. Downloads don't care: they run on the server whether anyone is logged in or not. */
+function useSessionRefresh(authed: boolean | null, setAuthed: (a: boolean) => void) {
+  useEffect(() => {
+    if (!authed) return
+    let last = 0 // 0: the first activity renews right away (the session may already be old)
+    const busy = () => {
+      if (Date.now() - last < REFRESH_EVERY) return
+      last = Date.now()
+      api("POST", "/api/session/refresh").catch(e => { if (e instanceof Unauthorized) setAuthed(false) })
+    }
+    const events = ["pointerdown", "keydown", "wheel", "touchstart"] as const
+    events.forEach(e => addEventListener(e, busy, { passive: true }))
+    return () => events.forEach(e => removeEventListener(e, busy))
+  }, [authed, setAuthed])
+}
 
 /** A pack found on an indexer (xdcc.eu). Host is the IRC server; Bytes approximates Size. */
 export interface SearchResult {

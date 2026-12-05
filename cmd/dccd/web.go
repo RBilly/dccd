@@ -1,12 +1,7 @@
 package main
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
-
 	"embed"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -17,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"dccd/irc"
@@ -102,57 +96,15 @@ func (a *app) routes(password string) http.Handler {
 		go a.send(r.PathValue("name"), ircLine(body.Line))
 	})
 
-	var loginMu sync.Mutex
-	sum := sha256.Sum256([]byte(password))
+	g := newGuard(password)
+	a.guard = g
+	m.HandleFunc("POST /api/session/refresh", g.refresh)
 	root := http.NewServeMux()
-	root.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
-		var body struct{ Password string }
-		json.NewDecoder(r.Body).Decode(&body)
-		got := sha256.Sum256([]byte(body.Password))
-		if subtle.ConstantTimeCompare(got[:], sum[:]) != 1 {
-			loginMu.Lock() // one guess per second, total
-			time.Sleep(time.Second)
-			loginMu.Unlock()
-			http.Error(w, "Wrong password", http.StatusUnauthorized)
-			return
-		}
-		b := make([]byte, 32)
-		rand.Read(b)
-		token := hex.EncodeToString(b)
-		a.mu.Lock()
-		a.sessions[token] = true
-		a.mu.Unlock()
-		http.SetCookie(w, &http.Cookie{Name: "dccd", Value: token, Path: "/", MaxAge: 30 * 24 * 3600,
-			HttpOnly: true, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", SameSite: http.SameSiteStrictMode})
-		w.WriteHeader(http.StatusNoContent)
-	})
-	root.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) {
-		if c, err := r.Cookie("dccd"); err == nil {
-			a.mu.Lock()
-			delete(a.sessions, c.Value)
-			a.mu.Unlock()
-		}
-		http.SetCookie(w, &http.Cookie{Name: "dccd", Path: "/", MaxAge: -1})
-		w.WriteHeader(http.StatusNoContent)
-	})
-	root.Handle("/api/", a.auth(m))
+	root.HandleFunc("POST /login", g.login)
+	root.HandleFunc("POST /logout", g.logout)
+	root.Handle("/api/", g.auth(m))
 	root.Handle("/", spa()) // static app, no secrets; it shows a login screen on 401
-	return sameOrigin(root)
-}
-
-// auth lets through requests carrying a session cookie from /login.
-func (a *app) auth(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie("dccd")
-		a.mu.Lock()
-		ok := err == nil && a.sessions[c.Value]
-		a.mu.Unlock()
-		if !ok {
-			http.Error(w, "login required", http.StatusUnauthorized)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+	return secureHeaders(sameOrigin(root))
 }
 
 // sameOrigin rejects cross-site writes (CSRF), on top of the SameSite=Strict cookie.
@@ -173,13 +125,16 @@ type networkView struct {
 	Connected   bool
 	CurrentNick string   // may differ from Nick after a collision
 	Joined      []string // channels we are in right now
+	// Saved IRC passwords never go back to the browser; it only learns whether one is set.
+	HasSASLPass, HasNickServPass bool
 }
 
 func (a *app) getState(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	nets := make([]networkView, len(a.networks))
 	for i, n := range a.networks {
-		nets[i] = networkView{Network: n}
+		nets[i] = networkView{Network: n, HasSASLPass: n.SASLPass != "", HasNickServPass: n.NickServPass != ""}
+		nets[i].SASLPass, nets[i].NickServPass = "", ""
 		if c := a.irc.Client(n.Name); c != nil && c.IsConnected() {
 			nets[i].Connected, nets[i].CurrentNick, nets[i].Joined = true, c.GetNick(), c.ChannelList()
 		}
@@ -196,6 +151,7 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	rc := http.NewResponseController(w)
+	s := r.Context().Value(sessionKey{}).(*session)
 	c := a.hub.subscribe()
 	defer a.hub.unsubscribe(c)
 	keepalive := time.NewTicker(30 * time.Second)
@@ -211,7 +167,8 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 		case <-keepalive.C: // keeps proxies from timing the stream out
 			fmt.Fprint(w, ": ping\n\n")
 		}
-		if rc.Flush() != nil {
+		// Ending the stream when the session does makes the page notice it's logged out.
+		if rc.Flush() != nil || !a.guard.alive(s) {
 			return
 		}
 	}
@@ -247,11 +204,16 @@ func (a *app) addDownloads(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) putNetwork(w http.ResponseWriter, r *http.Request) {
-	var n irc.Network
-	if err := json.NewDecoder(r.Body).Decode(&n); err != nil {
+	// Passwords left empty keep the saved ones (the browser never sees them); Forget* clears them.
+	var body struct {
+		irc.Network
+		ForgetSASLPass, ForgetNickServPass bool
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	n := body.Network
 	n.Name = r.PathValue("name")
 	if n.Port == 0 {
 		n.Port = 6667
@@ -268,6 +230,12 @@ func (a *app) putNetwork(w http.ResponseWriter, r *http.Request) {
 	if i := slices.IndexFunc(a.networks, func(x irc.Network) bool { return x.Name == n.Name }); i >= 0 {
 		prev := a.networks[i]
 		old = &prev
+		if n.SASLPass == "" && !body.ForgetSASLPass {
+			n.SASLPass = prev.SASLPass
+		}
+		if n.NickServPass == "" && !body.ForgetNickServPass {
+			n.NickServPass = prev.NickServPass
+		}
 		a.networks[i] = n
 	} else {
 		a.networks = append(a.networks, n)
