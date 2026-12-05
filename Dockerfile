@@ -20,10 +20,10 @@ COPY irc irc
 COPY queue queue
 COPY search search
 COPY --from=web /src/cmd/dccd/ui/dist cmd/dccd/ui/dist
-ARG TARGETOS TARGETARCH
+ARG TARGETOS TARGETARCH VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w" -o /out/dccd ./cmd/dccd \
+    go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /out/dccd ./cmd/dccd \
  && mkdir /out/data /out/downloads
 
 FROM scratch

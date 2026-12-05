@@ -144,7 +144,7 @@ func (a *app) getState(w http.ResponseWriter, r *http.Request) {
 		logs[k] = slices.Clone(v)
 	}
 	a.mu.Unlock()
-	writeJSON(w, map[string]any{"Downloads": a.q.List(), "Networks": nets, "Logs": logs, "Settings": a.settings, "DownloadDir": a.q.Dir})
+	writeJSON(w, map[string]any{"Downloads": a.q.List(), "Networks": nets, "Logs": logs, "Settings": a.settings, "DownloadDir": a.q.Dir, "Version": version})
 }
 
 func (a *app) events(w http.ResponseWriter, r *http.Request) {

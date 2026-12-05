@@ -73,6 +73,7 @@ export function useDccd() {
   const [logs, setLogs] = useState<Record<string, LogEntry[]>>({})
   const [settings, setSettings] = useState<Settings>({ MaxActive: 3, MaxAttempts: 5, OfferTimeoutSec: 120, StallSec: 120, RetryBaseSec: 30 })
   const [downloadDir, setDownloadDir] = useState("")
+  const [version, setVersion] = useState("")
   const [speeds, setSpeeds] = useState<Record<number, number>>({})
   const [authed, setAuthed] = useState<boolean | null>(null)
   const [live, setLive] = useState(false)
@@ -81,13 +82,14 @@ export function useDccd() {
 
   const load = useCallback(async () => {
     try {
-      const s = await api<{ Downloads: Download[]; Networks: Network[]; Logs: Record<string, LogEntry[]>; Settings: Settings; DownloadDir: string }>("GET", "/api/state")
+      const s = await api<{ Downloads: Download[]; Networks: Network[]; Logs: Record<string, LogEntry[]>; Settings: Settings; DownloadDir: string; Version: string }>("GET", "/api/state")
       for (const d of s.Downloads) if (d.State === "done") finished.current.add(d.ID)
       setDownloads(new Map(s.Downloads.map(d => [d.ID, d])))
       setNetworks(s.Networks)
       setLogs(s.Logs ?? {})
       setSettings(s.Settings)
       setDownloadDir(s.DownloadDir)
+      setVersion(s.Version)
       setAuthed(true)
     } catch (e) {
       if (e instanceof Unauthorized) setAuthed(false)
@@ -148,7 +150,7 @@ export function useDccd() {
     }
   }
 
-  return { downloads: [...downloads.values()], networks, logs, settings, downloadDir, speeds, authed, setAuthed, live, reload: load }
+  return { downloads: [...downloads.values()], networks, logs, settings, downloadDir, version, speeds, authed, setAuthed, live, reload: load }
 }
 
 export type Dccd = ReturnType<typeof useDccd>

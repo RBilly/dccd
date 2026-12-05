@@ -55,6 +55,9 @@ type state struct {
 
 const logLines = 300
 
+// version is set at build time: -ldflags "-X main.version=1.2.3".
+var version = "dev"
+
 // logEntry is one console line. From is "" for what we sent and "*" for
 // server/client notices; otherwise it's the nick that sent Text to us.
 type logEntry struct {
@@ -101,7 +104,7 @@ func main() {
 	srv := &http.Server{Addr: env("DCCD_ADDR", ":8080"), Handler: a.routes(password)}
 	cert, key := os.Getenv("DCCD_TLS_CERT"), os.Getenv("DCCD_TLS_KEY")
 	go func() {
-		log.Printf("dccd listening on %s (TLS: %t)", srv.Addr, cert != "")
+		log.Printf("dccd %s listening on %s (TLS: %t)", version, srv.Addr, cert != "")
 		var err error
 		if cert != "" {
 			err = srv.ListenAndServeTLS(cert, key)

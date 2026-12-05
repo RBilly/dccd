@@ -83,6 +83,8 @@ export function SettingsScreen({ s }: { s: Dccd }) {
           <Button size="lg" type="submit" disabled={!changed}><Save />Save settings</Button>
           {changed && <Button size="lg" type="button" variant="ghost" onClick={() => setV(s.settings)}>Undo changes</Button>}
         </div>
+
+        <p className="text-xs text-muted-foreground">PackRate {s.version}</p>
       </form>
     </>
   )

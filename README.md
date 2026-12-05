@@ -50,7 +50,7 @@ for `linux/amd64` and `linux/arm64`:
 
 | Tag | What |
 |---|---|
-| `ghcr.io/rbilly/dccd:latest` | Latest build of the default branch |
+| `ghcr.io/rbilly/dccd:latest` | Latest build of `main` |
 | `ghcr.io/rbilly/dccd:1.2.3` | A release (`v1.2.3` git tag) |
 | `ghcr.io/rbilly/dccd:<branch>` | Latest build of a branch |
 
@@ -79,6 +79,27 @@ docker run -d --name dccd --restart unless-stopped \
   -v "$PWD/data:/data" -v "$PWD/downloads:/downloads" \
   ghcr.io/rbilly/dccd:latest
 ```
+
+### Podman
+
+The image is a standard OCI image, so Podman runs it as is (`podman compose up -d`, or `podman-compose`).
+Rootless Podman maps container users to other ids on the host, so downloads would not belong to you. Run as yourself instead:
+
+```sh
+podman run -d --name dccd --restart unless-stopped \
+  -p 8080:8080 -e DCCD_PASSWORD='...' \
+  --userns=keep-id --user "$(id -u):$(id -g)" --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v "$PWD/data:/data:Z" -v "$PWD/downloads:/downloads:Z" \
+  ghcr.io/rbilly/dccd:latest
+```
+
+With Compose, add `userns_mode: keep-id` under the service. `:Z` relabels the folders for SELinux
+(Fedora, RHEL); leave it out elsewhere.
+
+## Versions
+
+Releases are git tags (`v0.1.0`); each publishes `ghcr.io/rbilly/dccd:0.1.0` and `:0.1`. `latest` follows the `main` branch.
+The running version shows at the bottom of Settings and in the log at startup.
 
 ## Settings
 
