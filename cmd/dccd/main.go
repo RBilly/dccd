@@ -27,6 +27,7 @@ import (
 
 	"dccd/irc"
 	"dccd/queue"
+	"dccd/search"
 )
 
 type settings struct {
@@ -68,6 +69,7 @@ type app struct {
 	irc   *irc.Manager
 	hub   hub
 	dirty atomic.Bool
+	tried sync.Map // "id file" keys already sent to the poster lookup
 
 	mu       sync.Mutex // guards the fields below
 	settings settings
@@ -146,11 +148,15 @@ func newApp(dataDir, dlDir string) (*app, error) {
 		OnChange: func(d queue.Download) {
 			a.dirty.Store(true)
 			a.hub.publish("download", d)
+			a.findPoster(d)
 		},
 	}
 	a.settings.apply(a.q)
 	a.irc = &irc.Manager{OnEvent: a.onIRC}
 	a.q.Restore(st.Downloads)
+	for _, d := range a.q.List() {
+		a.findPoster(d)
+	}
 	for _, n := range a.networks {
 		if !n.Disabled {
 			a.irc.Start(n)
@@ -205,6 +211,26 @@ func (a *app) save() {
 		log.Printf("saving state: %v", err)
 		a.dirty.Store(true) // try again next tick
 	}
+}
+
+// findPoster looks up a poster for d once its file name is known, once per
+// name per run. Runs in the background: the queue is locked in OnChange.
+func (a *app) findPoster(d queue.Download) {
+	if d.File == "" || d.Poster != "" || d.State == queue.Removed {
+		return
+	}
+	if _, done := a.tried.LoadOrStore(fmt.Sprint(d.ID, " ", d.File), true); done {
+		return
+	}
+	go func() {
+		url, err := search.Poster(context.Background(), searchClient, d.File)
+		if err != nil {
+			log.Printf("poster for %s: %v", d.File, err)
+		}
+		if url != "" {
+			a.q.SetPoster(d.ID, url)
+		}
+	}()
 }
 
 // send is the queue's way out to IRC.

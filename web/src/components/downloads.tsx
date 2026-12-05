@@ -107,7 +107,9 @@ export function DownloadsScreen({ s, logout }: { s: Dccd; logout: () => void }) 
 
 const Count = ({ n }: { n: number }) => (n ? <span className="text-muted-foreground tabular-nums">{n}</span> : null)
 
+/** The poster when there is one (with a small state badge), else a state icon. */
 function RowIcon({ d }: { d: Download }) {
+  const [broken, setBroken] = useState("")
   const [Icon, tone] =
     needsAttention(d) ? [TriangleAlert, "bg-destructive/10 text-destructive"]
     : d.State === "done" ? [FileCheck2, "bg-emerald-500/10 text-emerald-600"]
@@ -115,6 +117,19 @@ function RowIcon({ d }: { d: Download }) {
     : d.State === "bot_queued" ? [Users, "bg-amber-500/10 text-amber-600"]
     : d.State === "queued" ? [Hourglass, "bg-muted text-muted-foreground"]
     : [File, "bg-muted text-foreground"]
+  if (d.Poster && broken !== d.Poster) {
+    return (
+      <div className="relative h-15 w-10 shrink-0">
+        <img src={d.Poster} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(d.Poster)}
+          className="size-full rounded-md bg-muted object-cover" />
+        {Icon !== File && (
+          <span className={cn("absolute -right-1.5 -bottom-1.5 flex size-5 items-center justify-center rounded-full ring-2 ring-background bg-background", tone)}>
+            <Icon className="size-3" />
+          </span>
+        )}
+      </div>
+    )
+  }
   return <div className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg", tone)}><Icon className="size-5" /></div>
 }
 
@@ -174,15 +189,15 @@ function explain(d: Download, all: Download[], maxActive: number, timeoutSec: nu
   const b = blocker(d, all)
   switch (d.State) {
     case "queued":
-      return { tone: "info", text: offline ? `${d.Network} is not connected. dccd asks ${d.Bot} as soon as it is.` : b
-        ? `${d.Bot} is sending you ${name(b)} and sends one file at a time. dccd asks for this pack when it finishes.`
+      return { tone: "info", text: offline ? `${d.Network} is not connected. PackRate asks ${d.Bot} as soon as it is.` : b
+        ? `${d.Bot} is sending you ${name(b)} and sends one file at a time. PackRate asks for this pack when it finishes.`
         : `All ${maxActive} download slots are busy. This starts when one frees up.` }
     case "bot_queued":
       return { tone: "info", text: `${d.Bot} has every slot busy and will start sending on its own when your turn comes.` }
     case "requested":
-      return { tone: "info", text: `Asked ${d.Bot} for pack #${d.Pack}. If it doesn't answer within ${Math.round(timeoutSec / 60)} min, dccd asks again.` }
+      return { tone: "info", text: `Asked ${d.Bot} for pack #${d.Pack}. If it doesn't answer within ${Math.round(timeoutSec / 60)} min, PackRate asks again.` }
     case "retry_wait":
-      return { tone: "problem", text: `${readable(d.Note)}. dccd asks again shortly and continues from where it stopped.` }
+      return { tone: "problem", text: `${readable(d.Note)}. PackRate asks again shortly and continues from where it stopped.` }
     case "failed":
       return { tone: "problem", text: `${d.Note ? readable(d.Note).replace(/[.!]$/, "") : "The download failed"}. Retry asks the bot again and keeps what was already downloaded.` }
   }
@@ -205,6 +220,8 @@ function Detail({ d, s, onClose, inDrawer = false }: { d: Download; s: Dccd; onC
     <div className={cn("px-4 pb-6", inDrawer ? "overflow-y-auto" : "lg:px-6 lg:pt-4")}>
       <DrawerHeader className="px-0">
         <div className="flex items-start gap-3">
+          {d.Poster && <img src={d.Poster} alt="" referrerPolicy="no-referrer" className="w-16 shrink-0 rounded-md bg-muted object-cover"
+            onError={e => { e.currentTarget.hidden = true }} />}
           <div className="min-w-0 flex-1">
             <Title className="font-semibold leading-snug break-all">{name(d)}</Title>
             <Desc className="text-sm text-muted-foreground">{d.Bot}, pack #{d.Pack}, {d.Network}</Desc>

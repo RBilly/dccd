@@ -85,7 +85,7 @@ func offer(name string, port, size int) string {
 func TestHappyPathAndUnsolicited(t *testing.T) {
 	q, sent := newQueue(t)
 	data := bytes.Repeat([]byte("x"), 300_000)
-	d := q.Add("net", "Bot", "#chan", 5)
+	d := q.Add("net", "Bot", "#chan", 5, "")
 	expectSent(t, sent, "net JOIN #chan")
 	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 5")
 
@@ -106,7 +106,7 @@ func TestResume(t *testing.T) {
 	q, sent := newQueue(t)
 	data := bytes.Repeat([]byte("0123456789"), 10_000)
 	os.WriteFile(filepath.Join(q.Dir, "a.bin.part"), data[:4321], 0o644)
-	d := q.Add("net", "Bot", "", 1)
+	d := q.Add("net", "Bot", "", 1, "")
 	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 1")
 
 	port := bot(t, data, 4321)
@@ -122,7 +122,7 @@ func TestResume(t *testing.T) {
 
 func TestBotNotices(t *testing.T) {
 	q, sent := newQueue(t)
-	d := q.Add("net", "Bot", "", 7)
+	d := q.Add("net", "Bot", "", 7, "")
 	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 7")
 	q.Incoming("net", "Bot", `** All Slots Full, Added you to the main queue for pack 7 ("a.bin") in position 3.`)
 	if got := waitState(t, q, d.ID, BotQueued); got.Note != "bot queue position 3" {
@@ -132,7 +132,7 @@ func TestBotNotices(t *testing.T) {
 	expectSent(t, sent, "net PRIVMSG Bot :XDCC REMOVE 7")
 	waitState(t, q, d.ID, Cancelled)
 
-	d = q.Add("net", "Bot", "", 99)
+	d = q.Add("net", "Bot", "", 99, "")
 	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 99")
 	q.Incoming("net", "Bot", "** Invalid Pack Number, Try Again")
 	if got := waitState(t, q, d.ID, Failed); got.Attempts != q.MaxAttempts {
@@ -143,7 +143,7 @@ func TestBotNotices(t *testing.T) {
 func TestRetryThenFail(t *testing.T) {
 	q, sent := newQueue(t)
 	q.OfferTimeout = 50 * time.Millisecond
-	d := q.Add("net", "Bot", "", 1)
+	d := q.Add("net", "Bot", "", 1, "")
 	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 1")
 	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 1") // retried after timeout
 	got := waitState(t, q, d.ID, Failed)
@@ -157,9 +157,9 @@ func TestRetryThenFail(t *testing.T) {
 func TestOnePerBot(t *testing.T) {
 	q, sent := newQueue(t)
 	data := []byte("hello")
-	a := q.Add("net", "Bot", "", 1)
-	q.Add("net", "Bot", "", 2)
-	q.Add("net", "Other", "", 3)
+	a := q.Add("net", "Bot", "", 1, "")
+	q.Add("net", "Bot", "", 2, "")
+	q.Add("net", "Other", "", 3, "")
 	first := map[string]bool{<-sent: true, <-sent: true} // separate goroutines: any order
 	if !first["net PRIVMSG Bot :XDCC SEND 1"] || !first["net PRIVMSG Other :XDCC SEND 3"] {
 		t.Fatalf("first requests %v", first)
@@ -196,7 +196,7 @@ func TestRestoreAndRemove(t *testing.T) {
 		{ID: 7, Network: "net", Bot: "Other", Pack: 2, State: Done, Path: "x"},
 	})
 	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 1") // interrupted transfer is requested again
-	if d := q.Add("net", "Bot", "", 3); d.ID != 8 {
+	if d := q.Add("net", "Bot", "", 3, ""); d.ID != 8 {
 		t.Errorf("new ID %d after restore, want 8", d.ID)
 	}
 
@@ -220,7 +220,7 @@ func TestOfflineNetworkWaits(t *testing.T) {
 	q, sent := newQueue(t)
 	var up atomic.Bool
 	q.Online = func(string) bool { return up.Load() }
-	d := q.Add("net", "Bot", "", 1)
+	d := q.Add("net", "Bot", "", 1, "")
 	select {
 	case s := <-sent:
 		t.Fatalf("requested while offline: %q", s)

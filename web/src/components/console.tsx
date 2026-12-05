@@ -90,7 +90,7 @@ export function ConsoleScreen({ s, network, setNetwork }: { s: Dccd; network?: s
                 <div className="flex flex-col items-center gap-2 py-16 text-center text-muted-foreground">
                   <Terminal className="size-6" />
                   {target.kind === "server" ? "Server notices and private messages show up here."
-                    : target.kind === "channel" ? `Nothing said in ${target.name} since dccd started.`
+                    : target.kind === "channel" ? `Nothing said in ${target.name} since PackRate started.`
                     : `No messages with ${target.name} yet.`}
                 </div>
               )}

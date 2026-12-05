@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { notifyDone } from "./notify"
 
 export type State =
   | "queued" | "requested" | "bot_queued" | "resuming" | "transferring"
@@ -17,6 +18,7 @@ export interface Download {
   Attempts: number
   Note: string
   Path: string
+  Poster: string // image URL, "" until one is found
   Created: string
   Finished: string
 }
@@ -73,10 +75,12 @@ export function useDccd() {
   const [authed, setAuthed] = useState<boolean | null>(null)
   const [live, setLive] = useState(false)
   const last = useRef<Record<number, { t: number; r: number }>>({})
+  const finished = useRef(new Set<number>()) // done downloads already notified or loaded as done
 
   const load = useCallback(async () => {
     try {
       const s = await api<{ Downloads: Download[]; Networks: Network[]; Logs: Record<string, LogEntry[]>; Settings: Settings; DownloadDir: string }>("GET", "/api/state")
+      for (const d of s.Downloads) if (d.State === "done") finished.current.add(d.ID)
       setDownloads(new Map(s.Downloads.map(d => [d.ID, d])))
       setNetworks(s.Networks)
       setLogs(s.Logs ?? {})
@@ -100,6 +104,10 @@ export function useDccd() {
       if (kind === "download") {
         const d = data as Download
         trackSpeed(d)
+        if (d.State === "done" && !finished.current.has(d.ID)) {
+          finished.current.add(d.ID)
+          notifyDone(d)
+        }
         setDownloads(prev => {
           const next = new Map(prev)
           if (d.State === "removed") next.delete(d.ID)
@@ -134,3 +142,8 @@ export function useDccd() {
 }
 
 export type Dccd = ReturnType<typeof useDccd>
+
+/** A pack found on an indexer (xdcc.eu). Host is the IRC server; Bytes approximates Size. */
+export interface SearchResult {
+  Network: string; Host: string; Channel: string; Bot: string; Pack: number; Gets: number; Size: string; Bytes: number; Name: string
+}

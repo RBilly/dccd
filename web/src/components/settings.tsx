@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
-import { FolderOpen, Save } from "lucide-react"
+import { Bell, BellOff, BellRing, FolderOpen, Save } from "lucide-react"
+import { canNotify } from "@/lib/notify"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { api, type Dccd, type Settings } from "@/lib/api"
@@ -14,6 +15,29 @@ const numbers: { k: Num; label: string; unit?: string; help: string }[] = [
   { k: "StallSec", label: "Stalled transfer", unit: "seconds", help: "A transfer that receives nothing for this long is stopped and retried." },
   { k: "RetryBaseSec", label: "First retry after", unit: "seconds", help: "The wait doubles after each failed attempt." },
 ]
+
+/** Per browser: permission lives in the browser, not on the server. */
+function Notifications() {
+  const [perm, setPerm] = useState(canNotify() ? Notification.permission : "unsupported")
+  return (
+    <section className="space-y-2">
+      <h2 className="font-medium">Notifications</h2>
+      {perm === "granted" ? (
+        <p className="flex items-center gap-2 text-sm"><BellRing className="size-4 text-emerald-600" />On in this browser.</p>
+      ) : perm === "default" ? (
+        <Button type="button" variant="outline" onClick={async () => setPerm(await Notification.requestPermission())}><Bell />Notify me when a download finishes</Button>
+      ) : (
+        <p className="flex items-center gap-2 text-sm"><BellOff className="size-4 text-muted-foreground" />
+          {perm === "denied" ? "Blocked in this browser. Allow notifications for this site in the browser's site settings." : "Not available here."}</p>
+      )}
+      <p className="text-xs text-muted-foreground">
+        {perm === "unsupported"
+          ? <>Browsers only allow notifications on HTTPS pages, and PackRate is open over plain HTTP. Serve it over HTTPS to turn them on. Finished downloads still show a message on this page.</>
+          : "You get one while PackRate is open in a tab or in the background. With the page in front, a message shows on the page instead."}
+      </p>
+    </section>
+  )
+}
 
 export function SettingsScreen({ s }: { s: Dccd }) {
   const [v, setV] = useState<Settings>(s.settings)
@@ -36,10 +60,12 @@ export function SettingsScreen({ s }: { s: Dccd }) {
             <span className="min-w-0 font-mono text-[13px] break-all">{s.downloadDir}</span>
           </div>
           <p className="text-xs text-muted-foreground">
-            Set where dccd runs, not here: the <span className="font-mono">DCCD_DOWNLOADS</span> environment variable, or in Docker the
+            Set where PackRate runs, not here: the <span className="font-mono">DCCD_DOWNLOADS</span> environment variable, or in Docker the
             folder mounted on <span className="font-mono">/downloads</span> in compose.yml.
           </p>
         </section>
+
+        <Notifications />
 
         <section className="space-y-4">
           <h2 className="font-medium">Queue and retries</h2>

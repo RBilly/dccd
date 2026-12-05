@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
-import { ArrowDownToLine, Download as DownloadIcon, LogOut, Server, Settings as SettingsIcon, Terminal } from "lucide-react"
+import { Download as DownloadIcon, LogOut, Search as SearchIcon, Server, Settings as SettingsIcon, Terminal } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Toaster } from "@/components/ui/sonner"
 import { api, useDccd, type Dccd } from "@/lib/api"
@@ -12,8 +12,9 @@ import { DownloadsScreen } from "@/components/downloads"
 import { NetworksScreen } from "@/components/networks"
 import { ConsoleScreen } from "@/components/console"
 import { SettingsScreen } from "@/components/settings"
+import { SearchScreen } from "@/components/search"
 
-type Screen = "downloads" | "networks" | "console" | "settings"
+type Screen = "downloads" | "search" | "networks" | "console" | "settings"
 
 export default function App() {
   const s = useDccd()
@@ -36,6 +37,7 @@ export default function App() {
 
   const tabs = [
     { id: "downloads", label: "Downloads", icon: DownloadIcon },
+    { id: "search", label: "Search", icon: SearchIcon },
     { id: "networks", label: "Networks", icon: Server, dot: s.networks.some(n => !n.Disabled && !n.Connected) },
     { id: "console", label: "Console", icon: Terminal },
     { id: "settings", label: "Settings", icon: SettingsIcon },
@@ -52,12 +54,13 @@ export default function App() {
         {screen === "networks" && <NetworksScreen s={s} link={link} clearLink={() => setLink(null)} onLink={setLink}
           openConsole={n => { setConsoleNet(n); setScreen("console") }} />}
         {screen === "settings" && <SettingsScreen s={s} />}
+        {screen === "search" && <SearchScreen s={s} />}
         {screen === "console" && <ConsoleScreen s={s} network={consoleNet} setNetwork={setConsoleNet} />}
       </main>
 
       {/* phone: bottom bar */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
-        <div className="mx-auto grid h-16 max-w-2xl grid-cols-4">
+        <div className="mx-auto grid h-16 max-w-2xl grid-cols-5">
           {tabs.map(t => (
             <button key={t.id} onClick={() => setScreen(t.id)} aria-current={screen === t.id ? "page" : undefined}
               className={cn("flex flex-col items-center justify-center gap-1 text-[11px]",
@@ -88,8 +91,8 @@ function Sidebar({ s, tabs, screen, setScreen, logout, openConsole }: {
   return (
     <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col border-r bg-muted/30 p-3 lg:flex">
       <div className="flex items-center gap-2 px-2 py-3">
-        <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground"><ArrowDownToLine className="size-4" /></div>
-        <span className="font-semibold tracking-tight">dccd</span>
+        <img src="/favicon.svg" alt="" className="size-8" />
+        <span className="font-semibold tracking-tight">PackRate</span>
         <span className={cn("ml-auto size-2 rounded-full", s.live ? "bg-emerald-500" : "bg-amber-500")} title={s.live ? "Live" : "Reconnecting"} />
       </div>
       <nav className="mt-2 space-y-0.5">

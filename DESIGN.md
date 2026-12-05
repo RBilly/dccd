@@ -1,4 +1,4 @@
-# dccd — headless DCC/XDCC download manager
+# dccd (shown in the app as PackRate) — headless DCC/XDCC download manager
 
 Go single binary in Docker on a NAS; web UI for remote control.
 Single user, password from `DCCD_PASSWORD` (in-memory sessions, SameSite=Strict + Origin check).
@@ -52,3 +52,22 @@ Browsers require HTTPS (or localhost); over plain http:// Chrome hides the API e
 that sends `X-Forwarded-Proto: https` (keeps the session cookie `Secure`). Desktop browsers only; mobile Chrome lacks the API.
 Known host + new channel: confirm, then the channel is added and joined live (channel-only edits never reconnect,
 so bot queue positions survive). Unknown host: prefilled add-network form.
+
+## Search
+`search/` queries xdcc.eu (`search.php?searchkey=`, HTML table, max 1000 rows) server-side via `GET /api/search?q=`;
+the browser never talks to the indexer. Rows without a server are dropped (can't be downloaded).
+UI: Search tab, sort by gets/size/name, "only my networks" (matched by server host). Get queues the pack, joining
+its channel first; unknown server opens the add-network form prefilled (TLS 6697 guessed, your usual nick) and queues
+after saving. Next sources: channel announcements, bot packlists.
+Rows show name, size and (if known) your network with its connected dot; tapping one opens the details and Get.
+
+## Posters
+Once a download's file name is known (from the search result at queue time, else from the bot's DCC offer),
+`search.Title` guesses title + year from the release name (video extensions only) and `search.Poster` asks IMDb's
+public suggestion endpoint (no key; unofficial, swap for TMDB with a key if it breaks). The 300px image URL is stored
+on the download (`Poster`) and loaded by the browser directly. Once per download and name per run.
+
+## Notifications
+A download turning done shows a toast; with the page in the background and permission granted (Settings), a system
+notification via a no-op service worker (`/sw.js`, needed on Android). Needs HTTPS or localhost, and an open tab:
+no Web Push server yet.

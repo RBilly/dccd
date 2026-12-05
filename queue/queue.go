@@ -42,6 +42,7 @@ type Download struct {
 	Attempts              int
 	Note                  string // last bot notice or error
 	Path                  string // final file once Done
+	Poster                string // image URL, set by SetPoster
 	Created, Finished     time.Time
 
 	offer  dcc.Offer
@@ -96,11 +97,12 @@ func (q *Queue) Update(f func(q *Queue)) {
 }
 
 // Add queues pack #n from bot. channel, if set, is joined before requesting.
-func (q *Queue) Add(network, bot, channel string, pack int) Download {
+// file is the expected file name if known (e.g. from a search); the bot's offer replaces it.
+func (q *Queue) Add(network, bot, channel string, pack int, file string) Download {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.nextID++
-	d := &Download{ID: q.nextID, Network: network, Bot: bot, Channel: channel, Pack: pack, State: Queued, Created: time.Now()}
+	d := &Download{ID: q.nextID, Network: network, Bot: bot, Channel: channel, Pack: pack, File: file, State: Queued, Created: time.Now()}
 	q.dls = append(q.dls, d)
 	q.changed(d)
 	q.schedule()
@@ -184,6 +186,16 @@ func (q *Queue) cancel(d *Download) {
 	}
 	q.set(d, Cancelled, "")
 	q.schedule()
+}
+
+// SetPoster attaches a poster image URL to a download.
+func (q *Queue) SetPoster(id int, url string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if d := q.find(id); d != nil {
+		d.Poster = url
+		q.changed(d)
+	}
 }
 
 // Retry requeues a failed or cancelled download with a fresh attempt budget.

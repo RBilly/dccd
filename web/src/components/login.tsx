@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ArrowDownToLine, LoaderCircle } from "lucide-react"
+import { LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -27,10 +27,8 @@ export function Login({ onLogin }: { onLogin: () => void }) {
     <div className="flex min-h-dvh items-center justify-center p-6">
       <form onSubmit={submit} className="w-full max-w-xs space-y-6">
         <div className="space-y-2 text-center">
-          <div className="mx-auto flex size-12 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-            <ArrowDownToLine className="size-6" />
-          </div>
-          <h1 className="text-xl font-semibold tracking-tight">dccd</h1>
+          <img src="/favicon.svg" alt="" className="mx-auto size-14" />
+          <h1 className="text-xl font-semibold tracking-tight">PackRate</h1>
         </div>
         <div className="space-y-2">
           <Label htmlFor="password">Password</Label>

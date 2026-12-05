@@ -22,6 +22,7 @@ import (
 
 	"dccd/irc"
 	"dccd/queue"
+	"dccd/search"
 )
 
 // ui/dist is the React app built from web/ (npm run build). ui/README.md
@@ -77,6 +78,7 @@ func (a *app) routes(password string) http.Handler {
 	})
 	m.HandleFunc("PUT /api/networks/{name}", a.putNetwork)
 	m.HandleFunc("PUT /api/settings", a.putSettings)
+	m.HandleFunc("GET /api/search", a.searchPacks)
 	m.HandleFunc("DELETE /api/networks/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		a.mu.Lock()
@@ -216,8 +218,9 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 }
 
 // addDownloads takes pasted "/msg Bot xdcc send #12" lines, one per line.
+// Name, the expected file name (known from a search), is for single-line requests.
 func (a *app) addDownloads(w http.ResponseWriter, r *http.Request) {
-	var body struct{ Network, Channel, Lines string }
+	var body struct{ Network, Channel, Lines, Name string }
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -237,7 +240,7 @@ func (a *app) addDownloads(w http.ResponseWriter, r *http.Request) {
 			errs = append(errs, err.Error())
 			continue
 		}
-		a.q.Add(body.Network, bot, strings.TrimSpace(body.Channel), pack)
+		a.q.Add(body.Network, bot, strings.TrimSpace(body.Channel), pack, strings.TrimSpace(body.Name))
 		added++
 	}
 	writeJSON(w, map[string]any{"Added": added, "Errors": errs})
@@ -304,6 +307,24 @@ func (a *app) putSettings(w http.ResponseWriter, r *http.Request) {
 	a.q.Update(s.apply)
 	a.dirty.Store(true)
 	a.hub.publish("settings", s)
+}
+
+// searchClient fetches indexer pages; one slow indexer can't hold a request forever.
+var searchClient = &http.Client{Timeout: 20 * time.Second}
+
+// searchPacks proxies a search to xdcc.eu, so the browser never talks to it directly.
+func (a *app) searchPacks(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(q) < 2 {
+		http.Error(w, "Type at least 2 characters", http.StatusBadRequest)
+		return
+	}
+	rs, err := search.XdccEU(r.Context(), searchClient, q)
+	if err != nil {
+		http.Error(w, "xdcc.eu search failed: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]any{"Results": rs, "Source": "xdcc.eu"})
 }
 
 func (a *app) hasNetwork(name string) bool {

@@ -17,6 +17,15 @@ const blank: Network = {
   Channels: [], Disabled: false, Connected: false, CurrentNick: "", Joined: null,
 }
 
+/** A new network for a server you found (irc:// link, search result): name guessed, your usual nick filled in. */
+export function prefilled(s: Dccd, link: IrcLink): Network {
+  const guess = link.host.split(".").at(-2) ?? link.host // irc.example.net -> example
+  return {
+    ...blank, Name: s.networks.some(n => n.Name === guess) ? link.host : guess, Nick: s.networks[0]?.Nick ?? "",
+    Host: link.host, Port: link.port, TLS: link.tls, Channels: link.channel ? [{ Name: link.channel, Key: link.key }] : [],
+  }
+}
+
 const save = (n: Network) => {
   const { Name, Connected: _c, CurrentNick: _n, Joined: _j, ...body } = n
   return api("PUT", `/api/networks/${encodeURIComponent(Name)}`, body)
@@ -34,11 +43,7 @@ export function NetworksScreen({ s, openConsole, link, clearLink, onLink }: {
     if (!link || (linked && link.channel && !listed)) return // that case is the join sheet below
     if (linked) openConsole(linked.Name)
     else {
-      const guess = link.host.split(".").at(-2) ?? link.host // irc.example.net -> example
-      setEditing({
-        ...blank, Name: s.networks.some(n => n.Name === guess) ? link.host : guess,
-        Host: link.host, Port: link.port, TLS: link.tls, Channels: link.channel ? [{ Name: link.channel, Key: link.key }] : [],
-      })
+      setEditing(prefilled(s, link))
     }
     clearLink()
   }, [link])
@@ -111,7 +116,7 @@ export function NetworksScreen({ s, openConsole, link, clearLink, onLink }: {
       <Sheet open={!!linked && !!link?.channel && !listed} onOpenChange={o => !o && clearLink()}>
         <DrawerHeader>
           <DrawerTitle>Join {link?.channel} on {linked?.Name}?</DrawerTitle>
-          <DrawerDescription>dccd joins it now and again after every reconnect.</DrawerDescription>
+          <DrawerDescription>PackRate joins it now and again after every reconnect.</DrawerDescription>
         </DrawerHeader>
         <DrawerFooter>
           <Button size="lg" onClick={join}><Hash />Join {link?.channel}</Button>
@@ -122,7 +127,11 @@ export function NetworksScreen({ s, openConsole, link, clearLink, onLink }: {
   )
 }
 
-function NetworkForm({ s, network, onClose }: { s: Dccd; network: Network | null; onClose: () => void }) {
+/** Add or edit a network. onSaved, if set, runs after a successful save (e.g. to queue the pack that needed it). */
+export function NetworkForm({ s, network, onClose, onSaved, purpose }: {
+  s: Dccd; network: Network | null; onClose: () => void; onSaved?: (n: Network) => void
+  purpose?: string // why the form opened, e.g. the pack that needs this network
+}) {
   const [n, setN] = useState<Network>(blank)
   const [chans, setChans] = useState("")
   const del = useConfirm()
@@ -140,7 +149,7 @@ function NetworkForm({ s, network, onClose }: { s: Dccd; network: Network | null
     e.preventDefault()
     const Channels = chans.split("\n").map(l => l.trim().split(/\s+/)).filter(p => p[0])
       .map(([name, Key = ""]) => ({ Name: name.startsWith("#") ? name : `#${name}`, Key }))
-    if (await act(save({ ...n, Channels }), isNew ? `Added ${n.Name}, connecting` : `Saved ${n.Name}`)) onClose()
+    if (await act(save({ ...n, Channels }), isNew ? `Added ${n.Name}, connecting` : `Saved ${n.Name}`)) { onSaved?.({ ...n, Channels }); onClose() }
   }
 
   const text = (k: "Host" | "Nick" | "SASLUser" | "SASLPass" | "NickServPass", extra: React.ComponentProps<typeof Input> = {}) => (
@@ -155,15 +164,15 @@ function NetworkForm({ s, network, onClose }: { s: Dccd; network: Network | null
       <form onSubmit={submit}>
         <DrawerHeader>
           <DrawerTitle>{isNew ? "Add network" : `Edit ${network?.Name}`}</DrawerTitle>
-          <DrawerDescription>
-            {isNew ? "dccd connects as soon as you add it, and stays connected."
-              : "Channel changes apply right away. Changing anything else reconnects."}
+          <DrawerDescription className="[overflow-wrap:anywhere]">
+            {purpose ?? (isNew ? "PackRate connects as soon as you add it, and stays connected."
+              : "Channel changes apply right away. Changing anything else reconnects.")}
           </DrawerDescription>
         </DrawerHeader>
         <div className="space-y-6 px-4">
           <section className="space-y-4">
             {isNew && (
-              <Field id="net-name" label="Name" help="Your label for this network, shown in dccd. Letters, digits and dashes.">
+              <Field id="net-name" label="Name" help="Your label for this network, shown in PackRate. Letters, digits and dashes.">
                 <Input id="net-name" required placeholder="rizon" pattern="[^\s/]+" value={n.Name} onChange={e => set("Name", e.target.value)} />
               </Field>
             )}
@@ -185,8 +194,8 @@ function NetworkForm({ s, network, onClose }: { s: Dccd; network: Network | null
           </section>
 
           <section className="space-y-4">
-            <Field id="net-Nick" label="Nick" help="Your name on this network. If it's taken, dccd adds an underscore.">
-              {text("Nick", { required: true, placeholder: "dccd_user" })}
+            <Field id="net-Nick" label="Nick" help="Your name on this network. If it's taken, PackRate adds an underscore.">
+              {text("Nick", { required: true, placeholder: "packrate_user" })}
             </Field>
           </section>
 
@@ -210,7 +219,7 @@ function NetworkForm({ s, network, onClose }: { s: Dccd; network: Network | null
           </section>
         </div>
         <DrawerFooter>
-          <Button size="lg" type="submit"><Server />{isNew ? "Add and connect" : "Save"}</Button>
+          <Button size="lg" type="submit"><Server />{onSaved ? "Add and get the pack" : isNew ? "Add and connect" : "Save"}</Button>
           {!isNew && network && (
             <Button size="lg" type="button" variant={del.armed ? "destructive" : "ghost"} className={cn(!del.armed && "text-destructive")}
               onClick={() => del.run(() => act(api("DELETE", `/api/networks/${encodeURIComponent(network.Name)}`), `Deleted ${network.Name}`).then(ok => ok && onClose()))}>
@@ -261,14 +270,14 @@ function LinkHandler({ onLink }: { onLink: (l: IrcLink) => void }) {
       </div>
 
       {supported && secure && (
-        <Button variant="outline" size="sm" onClick={register}><Link />Open irc:// links in dccd</Button>
+        <Button variant="outline" size="sm" onClick={register}><Link />Open irc:// links in PackRate</Button>
       )}
       {!secure && (
         <div className="rounded-lg bg-muted/60 p-3 text-xs text-muted-foreground">
           <p className="font-medium text-foreground">Clicking links can't work on this address yet</p>
-          <p className="mt-1">Browsers only let HTTPS pages (or localhost) handle links, and dccd is open over plain HTTP at <span className="font-mono">{location.origin}</span>. Either:</p>
+          <p className="mt-1">Browsers only let HTTPS pages (or localhost) handle links, and PackRate is open over plain HTTP at <span className="font-mono">{location.origin}</span>. Either:</p>
           <ul className="mt-1 list-disc space-y-1 pl-4">
-            <li>serve dccd over HTTPS (TLS certificate, or a reverse proxy), then come back here, or</li>
+            <li>serve PackRate over HTTPS (TLS certificate, or a reverse proxy), then come back here, or</li>
             {chrome && <li>in Chrome, open <span className="font-mono">chrome://flags/#unsafely-treat-insecure-origin-as-secure</span>, add <span className="font-mono">{location.origin}</span>, enable it and relaunch.</li>}
           </ul>
         </div>
