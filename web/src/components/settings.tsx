@@ -88,7 +88,7 @@ export function SettingsScreen({ s }: { s: Dccd }) {
           </div>
         </form>
 
-        <p className="text-xs text-muted-foreground">PackRate {s.version}</p>
+        <p className="text-xs text-muted-foreground">PackRate version {s.version}</p>
       </div>
     </>
   )
