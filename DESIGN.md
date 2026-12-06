@@ -10,7 +10,10 @@ Build: `cd web && npm ci && npm run build`, then `go build ./cmd/dccd`. Dev: `np
 IRC via `github.com/lrstanley/girc`.
 
 ## Scope v1
-- Networks: autoconnect, reconnect w/ backoff, SASL/NickServ, autojoin channels.
+- Networks: autoconnect, reconnect w/ backoff, SASL/NickServ. Two channel lists: bot channels (where bots listen; joined on
+  connect; a pack queued from search or a link adds its channel) and join-first channels (required by some networks before
+  any bot sends; joined first, requests wait for them, at most 30 s after connect). Joining a channel for a request waits for
+  the server to confirm it, then 5 s, before asking the bot.
 - `irc://host[:port]/channel` links: web UI calls `navigator.registerProtocolHandler("irc", "/open?url=%s")`
   (needs HTTPS). Unknown network → prefilled "add network" form.
 - XDCC requests (`xdcc send #N`), bot queue tracking, `xdcc remove` on cancel.
@@ -31,9 +34,10 @@ One active request per bot; global parallel limit.
 - `dcc/` DCC parse/transfer/resume (done, tested)
 - `irc/` network manager · `queue/` scheduler + XDCC flow (all done, tested)
 - `cmd/dccd/` main.go (wiring, state.json, console log), web.go (API, auth, SSE, SPA serving) — done, tested
-- `web/` React UI (screens: downloads + detail/add drawers, networks + form drawer, console, login).
+- `web/` React UI (screens: downloads + detail/add drawers, networks + form drawer + console, settings, search, login).
   Desktop (lg ≥1024px): sidebar, list + detail panel, drawers from the right.
-  Console: per-target view (network / channel / user); channel logs kept separately, 300 lines each, memory only.
+  Console: no tab; opens for one network (card, sidebar) or straight into a channel (channel chip). Phones: bottom sheet;
+  desktop: large centered dialog. Per-target view (server / channel / user); channel logs kept separately, 300 lines each, memory only.
 
 ## Build order
 1. ~~DCC core~~ 2. ~~IRC network manager~~ 3. ~~queue + XDCC flow~~ 4. ~~state + web UI + auth~~ 5. ~~irc:// handler, TLS, Docker~~
@@ -71,9 +75,14 @@ public suggestion endpoint (no key; unofficial, swap for TMDB with a key if it b
 on the download (`Poster`) and loaded by the browser directly. Once per download and name per run.
 
 ## Notifications
-A download turning done shows a toast; with the page in the background and permission granted (Settings), a system
-notification via a no-op service worker (`/sw.js`, needed on Android). Needs HTTPS or localhost, and an open tab:
-no Web Push server yet.
+A download turning done shows a toast on the open page. Other browsers that allowed notifications (Settings) get a
+Web Push (`cmd/dccd/push.go`, webpush-go): VAPID keys made on first run in `data/vapid.json`, subscriptions in state.json,
+sent once per download, dropped on 404/410. `/sw.js` shows it unless a PackRate window is visible, so it reaches phones
+whose tab is frozen or closed. Needs HTTPS (or localhost). Pushes go through the browser's push service (FCM on Android).
+
+## Installable app
+`manifest.webmanifest` + PNG icons (192, 512, maskable 512, 180 for iOS, 96 monochrome badge for the status bar),
+rendered from favicon.svg. Chrome on Android offers Install on HTTPS.
 
 ## Reverse proxy
 `DCCD_BASE_PATH=/packrate` serves the app under a path. Requests may arrive with the prefix or already stripped by the proxy

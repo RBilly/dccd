@@ -80,8 +80,11 @@ func TestServerEndToEnd(t *testing.T) {
 	if r := do("PUT", "/api/networks/bad", `{"Host":"","Nick":"me"}`); r.StatusCode != 400 {
 		t.Errorf("invalid network accepted: %d", r.StatusCode)
 	}
-	if r := do("POST", "/api/downloads", `{"Network":"test","Lines":"/msg Bot xdcc send #1\nnonsense\n/msg Bot xdcc send #2"}`); r.StatusCode != 200 {
+	if r := do("POST", "/api/downloads", `{"Network":"test","Channel":"#d key","Lines":"/msg Bot xdcc send #1\nnonsense\n/msg Bot xdcc send #2"}`); r.StatusCode != 200 {
 		t.Fatalf("add downloads: %d", r.StatusCode)
+	}
+	if c := a.networks[0].Channels; len(c) != 2 || c[1] != (irc.Channel{Name: "#d", Key: "key"}) {
+		t.Errorf("bot channel not remembered: %+v", c)
 	}
 	if r := do("POST", "/api/downloads/1/cancel", "", "Origin", "https://evil.example"); r.StatusCode != 403 {
 		t.Errorf("cross-origin write allowed: %d", r.StatusCode)

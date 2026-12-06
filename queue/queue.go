@@ -43,6 +43,8 @@ type Download struct {
 	Note                  string // last bot notice or error
 	Path                  string // final file once Done
 	Poster                string // image URL, set by SetPoster
+	NoResume              bool   // the bot ignored a DCC RESUME: pausing it means starting over
+	Speed                 int64  // average bytes/s of the transfer that finished it
 	Created, Finished     time.Time
 
 	offer  dcc.Offer
@@ -103,6 +105,7 @@ func (q *Queue) Add(network, bot, channel string, pack int, file string) Downloa
 	defer q.mu.Unlock()
 	q.nextID++
 	d := &Download{ID: q.nextID, Network: network, Bot: bot, Channel: channel, Pack: pack, File: file, State: Queued, Created: time.Now()}
+	d.NoResume = slices.ContainsFunc(q.dls, func(x *Download) bool { return x.NoResume && x.Network == network && strings.EqualFold(x.Bot, bot) })
 	q.dls = append(q.dls, d)
 	q.changed(d)
 	q.schedule()
@@ -198,12 +201,22 @@ func (q *Queue) SetPoster(id int, url string) {
 	}
 }
 
-// Retry requeues a failed or cancelled download with a fresh attempt budget.
+// Retry requeues a failed or cancelled (paused) download with a fresh attempt
+// budget, or asks again right away instead of waiting out a retry or an
+// unanswered request.
 func (q *Queue) Retry(id int) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if d := q.find(id); d != nil && (d.State == Failed || d.State == Cancelled) {
+	switch d := q.find(id); {
+	case d == nil:
+	case d.State == Failed || d.State == Cancelled:
 		d.Attempts = 0
+		q.set(d, Queued, "")
+		q.schedule()
+	case d.State == RetryWait || d.State == Requested:
+		if d.State == Requested {
+			d.Attempts-- // the unanswered request doesn't count
+		}
 		q.set(d, Queued, "")
 		q.schedule()
 	}
@@ -238,6 +251,10 @@ func (q *Queue) Incoming(network, nick, text string) {
 		}
 		d.offer, d.File, d.Size = o, o.Filename, o.Size
 		pos := dcc.PartSize(q.Dir, o)
+		if d.NoResume && pos > 0 {
+			os.Remove(dcc.PartPath(q.Dir, o)) // asking would only waste resumeWait
+			pos = 0
+		}
 		if pos > 0 && (o.Size == 0 || pos >= o.Size) {
 			os.Remove(dcc.PartPath(q.Dir, o)) // can't resume: start over
 			pos = 0
@@ -249,7 +266,7 @@ func (q *Queue) Incoming(network, nick, text string) {
 		go q.Send(network, fmt.Sprintf("PRIVMSG %s :%s", nick, dcc.ResumeMsg(o, pos)))
 		d.Received = pos
 		q.set(d, Resuming, "")
-		q.timeout(d)
+		q.resumeTimeout(d)
 	case strings.HasPrefix(strings.ToUpper(t), "DCC ACCEPT"):
 		port, pos, err := dcc.ParseAccept(t)
 		if d.State != Resuming || err != nil || port != d.offer.Port {
@@ -317,6 +334,31 @@ func (q *Queue) schedule() {
 	}
 }
 
+// resumeWait is how long a bot gets to accept a DCC RESUME. Many bots never
+// answer one; their offer still stands, so the file is then fetched from the start.
+var resumeWait = 15 * time.Second
+
+func (q *Queue) resumeTimeout(d *Download) {
+	d.timer = time.AfterFunc(resumeWait, func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if d.State != Resuming {
+			return
+		}
+		log.Printf("queue: %s on %s doesn't resume; downloading %s from the start", d.Bot, d.Network, d.File)
+		for _, x := range q.dls { // every pack from this bot: the UI stops offering Pause for them
+			if x.Network == d.Network && strings.EqualFold(x.Bot, d.Bot) && !x.NoResume {
+				x.NoResume = true
+				if x != d {
+					q.changed(x)
+				}
+			}
+		}
+		os.Remove(dcc.PartPath(q.Dir, d.offer))
+		q.transfer(d, 0)
+	})
+}
+
 // timeout fails the current attempt if d is still in its state after OfferTimeout.
 func (q *Queue) timeout(d *Download) {
 	st := d.State
@@ -335,6 +377,7 @@ func (q *Queue) transfer(d *Download, offset int64) {
 	d.Received = offset
 	q.set(d, Transferring, "")
 	stall := q.Stall // read under the lock; Update may change it
+	start := time.Now()
 	go func() {
 		path, err := dcc.Download(ctx, d.offer, q.Dir, offset, stall, func(n int64) {
 			q.mu.Lock()
@@ -355,6 +398,9 @@ func (q *Queue) transfer(d *Download, offset int64) {
 			return
 		}
 		d.Path, d.Finished = path, time.Now()
+		if secs := d.Finished.Sub(start).Seconds(); secs > 0 {
+			d.Speed = int64(float64(d.Received-offset) / secs)
+		}
 		q.set(d, Done, "")
 		q.schedule()
 	}()

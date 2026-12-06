@@ -83,7 +83,7 @@ func TestManagerAutojoinReconnectStop(t *testing.T) {
 	s.welcome()
 	s.expect("JOIN #a")
 
-	if !m.SetChannels("test", []Channel{{Name: "#b", Key: "k"}, {Name: "#c"}}) || m.SetChannels("nope", nil) {
+	if !m.SetChannels("test", nil, []Channel{{Name: "#b", Key: "k"}, {Name: "#c"}}) || m.SetChannels("nope", nil, nil) {
 		t.Error("SetChannels result")
 	}
 	s.expect("JOIN #c")

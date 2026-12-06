@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Bell, BellOff, BellRing, FolderOpen, Save } from "lucide-react"
-import { canNotify } from "@/lib/notify"
+import { canNotify, enablePush } from "@/lib/notify"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { api, type Dccd, type Settings } from "@/lib/api"
@@ -27,7 +27,7 @@ function Notifications() {
       {perm === "granted" ? (
         <p className="flex items-center gap-2 text-sm"><BellRing className="size-4 text-emerald-600" />On in this browser.</p>
       ) : perm === "default" ? (
-        <Button type="button" variant="outline" onClick={async () => setPerm(await Notification.requestPermission())}><Bell />Notify me when a download finishes</Button>
+        <Button type="button" variant="outline" onClick={async () => { const p = await Notification.requestPermission(); setPerm(p); if (p === "granted") enablePush().catch(() => {}) }}><Bell />Notify me when a download finishes</Button>
       ) : (
         <p className="flex items-center gap-2 text-sm"><BellOff className="size-4 text-muted-foreground" />
           {perm === "denied" ? "Blocked in this browser. Allow notifications for this site in the browser's site settings." : "Not available here."}</p>
@@ -35,7 +35,7 @@ function Notifications() {
       <p className="text-xs text-muted-foreground">
         {perm === "unsupported"
           ? <>Browsers only allow notifications on HTTPS pages, and PackRate is open over plain HTTP. Serve it over HTTPS to turn them on. Finished downloads still show a message on this page.</>
-          : "You get one while PackRate is open in a tab or in the background. With the page in front, a message shows on the page instead."}
+          : "Also when PackRate is closed or your phone is locked. With PackRate on screen, a message shows on the page instead."}
       </p>
     </section>
   )

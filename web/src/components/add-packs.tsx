@@ -23,21 +23,31 @@ export function AddPacks({ s, open, onOpenChange, initialNetwork, initialChannel
   initialChannel?: string
 }) {
   const [network, setNetwork] = useState("")
-  const [channel, setChannel] = useState("")
+  const [channel, setChannel] = useState("") // where the bot listens; joined before asking it
   const [bot, setBot] = useState("")
   const [packs, setPacks] = useState("")
   const [added, setAdded] = useState<Req[]>([]) // from pastes and "Add another bot"
 
+  const firstChannel = (name: string) => s.networks.find(n => n.Name === name)?.Channels?.[0]?.Name ?? ""
+  function pickNetwork(name: string) {
+    setNetwork(name)
+    setChannel(firstChannel(name))
+  }
+
+  // On open: the link's network and channel if any, else the last network used (or the first) and its first bot channel.
   useEffect(() => {
     if (!open) return
-    setNetwork(n => initialNetwork ?? (s.networks.some(x => x.Name === n) ? n : s.networks[0]?.Name ?? ""))
-    if (initialChannel !== undefined) setChannel(initialChannel)
-  }, [open, initialNetwork, initialChannel, s.networks])
+    const name = initialNetwork ?? (s.networks.some(x => x.Name === network) ? network : s.networks[0]?.Name ?? "")
+    setNetwork(name)
+    setChannel(initialChannel || firstChannel(name))
+  }, [open, initialNetwork, initialChannel]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // What's typed in the fields counts without an extra step.
   const nums = packs.trim() ? parsePacks(packs) : null
   const typed: Req[] = bot.trim() && nums ? nums.map(pack => ({ bot: bot.trim(), pack })) : []
   const all = [...added, ...typed]
+  const net = s.networks.find(n => n.Name === network)
+  const botChans = (net?.Channels ?? []).map(c => c.Name)
   const knownBots = [...new Set(s.downloads.filter(d => d.Network === network).map(d => d.Bot))]
 
   /** What a new request will wait behind, if anything: one pack at a time per bot. */
@@ -74,7 +84,7 @@ export function AddPacks({ s, open, onOpenChange, initialNetwork, initialChannel
     e?.preventDefault()
     if (!all.length || !network) return
     const Lines = all.map(r => `/msg ${r.bot} xdcc send #${r.pack}`).join("\n")
-    const ok = await act(api("POST", "/api/downloads", { Network: network, Channel: channel, Lines }),
+    const ok = await act(api("POST", "/api/downloads", { Network: network, Channel: channel.trim() && !/^[#&+!]/.test(channel.trim()) ? `#${channel.trim()}` : channel.trim(), Lines }),
       `Queued ${all.length} pack${all.length === 1 ? "" : "s"}`)
     if (ok) { setAdded([]); setPacks(""); onOpenChange(false) }
   }
@@ -91,6 +101,28 @@ export function AddPacks({ s, open, onOpenChange, initialNetwork, initialChannel
           <p className="px-4 pb-6 text-sm text-muted-foreground">Add a network first, on the Networks screen.</p>
         ) : (
           <div className="space-y-4 px-4">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
+              <Field id="add-network" label="Network">
+                <Select value={network} onValueChange={pickNetwork}>
+                  <SelectTrigger id="add-network" className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {s.networks.map(n => (
+                      <SelectItem key={n.Name} value={n.Name}>
+                        <span className={cn("size-2 rounded-full", n.Connected ? "bg-emerald-500" : "bg-destructive")} />{n.Name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field id="add-channel" label="Channel">
+                <Input id="add-channel" list="add-channels" placeholder="#channel" autoCapitalize="off" spellCheck={false} autoComplete="off"
+                  value={channel} onChange={e => setChannel(e.target.value)} />
+                <datalist id="add-channels">{botChans.map(c => <option key={c} value={c} />)}</datalist>
+              </Field>
+            </div>
+            <p className="-mt-2 text-xs text-muted-foreground">
+              Where the bot listens: bots only send to people in their channel. Pick one of the network's bot channels or type a new one; it's added to the list.
+            </p>
             <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
               <Field id="add-bot" label="Bot">
                 <Input id="add-bot" list="add-bots" placeholder="Bot|01" autoCapitalize="off" spellCheck={false} autoComplete="off"
@@ -132,25 +164,6 @@ export function AddPacks({ s, open, onOpenChange, initialNetwork, initialChannel
               </div>
             )}
 
-            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3">
-              <div className="space-y-1.5">
-                <Label>Network</Label>
-                <Select value={network} onValueChange={setNetwork}>
-                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {s.networks.map(n => (
-                      <SelectItem key={n.Name} value={n.Name}>
-                        <span className={cn("size-2 rounded-full", n.Connected ? "bg-emerald-500" : "bg-destructive")} />{n.Name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <Field id="add-channel" label="Join channel first">
-                <Input id="add-channel" placeholder="optional" autoCapitalize="off" value={channel} onChange={e => setChannel(e.target.value)} />
-              </Field>
-            </div>
-            <p className="-mt-2 text-xs text-muted-foreground">Some bots only send to people in their channel.</p>
           </div>
         )}
 

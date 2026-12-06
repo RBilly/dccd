@@ -49,6 +49,9 @@ func spa(base string) http.Handler {
 			w.Write(page)
 			return
 		}
+		if name == "manifest.webmanifest" {
+			w.Header().Set("Content-Type", "application/manifest+json") // not in every OS's MIME table
+		}
 		files.ServeHTTP(w, r)
 	})
 }
@@ -89,6 +92,15 @@ func (a *app) routes(password, base string) http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /api/state", a.getState)
 	m.HandleFunc("GET /api/events", a.events)
+	a.pushRoutes(m)
+	m.HandleFunc("GET /api/disk", func(w http.ResponseWriter, r *http.Request) {
+		free, err := diskFree(a.q.Dir)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]uint64{"Free": free})
+	})
 	m.HandleFunc("POST /api/downloads", a.addDownloads)
 	m.HandleFunc("POST /api/downloads/clear", func(w http.ResponseWriter, r *http.Request) {
 		for _, d := range a.q.List() {
@@ -96,6 +108,13 @@ func (a *app) routes(password, base string) http.Handler {
 				a.q.Remove(d.ID)
 			}
 		}
+	})
+	m.HandleFunc("GET /api/downloads/{id}/speeds", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.PathValue("id"))
+		a.mu.Lock()
+		s := slices.Clone(a.speeds[id])
+		a.mu.Unlock()
+		writeJSON(w, map[string]any{"EverySec": int(speedEvery / time.Second), "Samples": s})
 	})
 	m.HandleFunc("POST /api/downloads/{id}/{action}", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.Atoi(r.PathValue("id"))
@@ -241,7 +260,32 @@ func (a *app) addDownloads(w http.ResponseWriter, r *http.Request) {
 		a.q.Add(body.Network, bot, strings.TrimSpace(body.Channel), pack, strings.TrimSpace(body.Name))
 		added++
 	}
+	if added > 0 {
+		a.rememberChannel(body.Network, body.Channel)
+	}
 	writeJSON(w, map[string]any{"Added": added, "Errors": errs})
+}
+
+// rememberChannel adds ch ("#chan" or "#chan key"), where a bot was found listening,
+// to the network's bot channels so it's joined on every connect from now on.
+func (a *app) rememberChannel(network, ch string) {
+	name, key, _ := strings.Cut(strings.TrimSpace(ch), " ")
+	if name == "" {
+		return
+	}
+	a.mu.Lock()
+	i := slices.IndexFunc(a.networks, func(n irc.Network) bool { return n.Name == network })
+	if i < 0 || slices.ContainsFunc(slices.Concat(a.networks[i].JoinFirst, a.networks[i].Channels), func(c irc.Channel) bool { return strings.EqualFold(c.Name, name) }) {
+		a.mu.Unlock()
+		return
+	}
+	n := &a.networks[i]
+	n.Channels = append(slices.Clone(n.Channels), irc.Channel{Name: name, Key: strings.TrimSpace(key)})
+	first, bots := n.JoinFirst, n.Channels
+	a.mu.Unlock()
+	a.irc.SetChannels(network, first, bots)
+	a.dirty.Store(true)
+	a.hub.publish("network", network)
 }
 
 func (a *app) putNetwork(w http.ResponseWriter, r *http.Request) {
@@ -285,7 +329,7 @@ func (a *app) putNetwork(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case n.Disabled:
 		a.irc.Stop(n.Name)
-	case old != nil && !old.Disabled && sameServer(*old, n) && a.irc.SetChannels(n.Name, n.Channels):
+	case old != nil && !old.Disabled && sameServer(*old, n) && a.irc.SetChannels(n.Name, n.JoinFirst, n.Channels):
 		// only the channel list changed: joined/parted live, bot queues survive
 	default:
 		a.irc.Start(n) // (re)connects with the new settings
@@ -296,7 +340,7 @@ func (a *app) putNetwork(w http.ResponseWriter, r *http.Request) {
 
 // sameServer reports whether a and b differ at most in channels.
 func sameServer(a, b irc.Network) bool {
-	a.Channels, b.Channels = nil, nil
+	a.Channels, b.Channels, a.JoinFirst, b.JoinFirst = nil, nil, nil, nil
 	return reflect.DeepEqual(a, b)
 }
 

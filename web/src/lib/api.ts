@@ -19,6 +19,8 @@ export interface Download {
   Note: string
   Path: string
   Poster: string // image URL, "" until one is found
+  Speed: number // average bytes/s, once done
+  NoResume: boolean // the bot ignored a resume request: no Pause for its packs
   Created: string
   Finished: string
 }
@@ -34,7 +36,8 @@ export interface Network {
   SASLUser: string
   SASLPass: string
   NickServPass: string
-  Channels: Channel[] | null
+  JoinFirst: Channel[] | null // required by the network before any bot sends
+  Channels: Channel[] | null // where bots listen
   Disabled: boolean
   Connected: boolean
   CurrentNick: string
@@ -78,6 +81,7 @@ export function useDccd() {
   const [downloadDir, setDownloadDir] = useState("")
   const [version, setVersion] = useState("")
   const [speeds, setSpeeds] = useState<Record<number, number>>({})
+  const [free, setFree] = useState<number>() // bytes free in the download folder
   const [authed, setAuthed] = useState<boolean | null>(null)
   const [live, setLive] = useState(false)
   const last = useRef<Record<number, { t: number; r: number }>>({})
@@ -102,6 +106,14 @@ export function useDccd() {
   useEffect(() => { load() }, [load])
 
   useSessionRefresh(authed, setAuthed)
+
+  useEffect(() => {
+    if (!authed) return
+    const get = () => api<{ Free: number }>("GET", "/api/disk").then(r => setFree(r.Free), () => setFree(undefined))
+    get()
+    const t = setInterval(get, 15_000)
+    return () => clearInterval(t)
+  }, [authed])
 
   const [stream, setStream] = useState(0) // bumped to open a new event stream
   useEffect(() => {
@@ -153,7 +165,7 @@ export function useDccd() {
     }
   }
 
-  return { downloads: [...downloads.values()], networks, logs, settings, downloadDir, version, speeds, authed, setAuthed, live, reload: load }
+  return { downloads: [...downloads.values()], networks, logs, settings, downloadDir, version, speeds, free, authed, setAuthed, live, reload: load }
 }
 
 export type Dccd = ReturnType<typeof useDccd>

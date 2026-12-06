@@ -7,7 +7,8 @@ It stays connected to your IRC networks and downloads packs in the background, s
 - Queue packs by bot and pack number, or paste `/msg Bot xdcc send #12` lines
 - Waits its turn when a bot's slots are full, retries on failure, resumes partial files
 - Shows a poster for movies and series while they download
-- Notifies you when a download finishes
+- Notifies you when a download finishes, also with the page closed (on HTTPS)
+- Installs as an app on Android and desktop (on HTTPS)
 - One small Docker image (about 13 MB), one password
 
 The project is called `dccd` in code, the Docker image and settings; PackRate is the name you see in the app.
@@ -42,6 +43,12 @@ You need Docker with the Compose plugin (Synology Container Manager, Unraid, Tru
 5. Open `http://<your-nas>:8080` and log in with the password from `.env`.
 
 Then add a network on the Networks screen, and search or add packs.
+
+### On your phone
+
+Open PackRate in Chrome and choose **Install app** (or **Add to Home screen**) from the menu: it then opens like an app,
+without the browser bars. In Settings, turn on notifications to hear about finished downloads even when PackRate is closed.
+Both need HTTPS (see below).
 
 ### Clicking irc:// links on other sites
 
@@ -114,11 +121,12 @@ is in the app under Settings.
 | `DCCD_TLS_CERT`, `DCCD_TLS_KEY` | unset | PEM certificate and key files: serve HTTPS directly |
 | `DCCD_BASE_PATH` | unset | Path the app is published under by a reverse proxy, e.g. `/packrate` |
 
-PackRate only makes outgoing connections (to IRC servers and the bots sending files), so the web port is the only one to publish.
+PackRate only makes outgoing connections (to IRC servers, the bots sending files, xdcc.eu and IMDb for search and posters, and
+your browsers' push services for notifications), so the web port is the only one to publish.
 
 ## HTTPS and access from outside
 
-Over plain `http://` the password and login cookie travel unencrypted, and browsers turn off notifications
+Over plain `http://` the password and login cookie travel unencrypted, and browsers turn off notifications, installing as an app
 and `irc://` link handling. On your home network that's usually acceptable; otherwise:
 
 - **From outside your home:** use a VPN such as Tailscale or WireGuard rather than forwarding the port on your router.

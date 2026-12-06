@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react"
-import { Hash, Link, Lock, Pencil, Plug, Plus, Server, ServerOff, Terminal, Trash2, Unplug } from "lucide-react"
+import { Hash, Link, Lock, Pencil, Plug, Plus, Server, ServerOff, Terminal, Trash2, Unplug, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import { Sheet } from "./sheet"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
-import { api, url, type Dccd, type Network } from "@/lib/api"
+import { api, url, type Channel, type Dccd, type Network } from "@/lib/api"
 import { parseIrcUrl, type IrcLink } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
@@ -14,7 +14,7 @@ import { act, Field, ScreenHeader, useConfirm } from "./common"
 
 const blank: Network = {
   Name: "", Host: "", Port: 6697, TLS: true, Nick: "", SASLUser: "", SASLPass: "", NickServPass: "",
-  Channels: [], Disabled: false, Connected: false, CurrentNick: "", Joined: null, HasSASLPass: false, HasNickServPass: false,
+  JoinFirst: [], Channels: [], Disabled: false, Connected: false, CurrentNick: "", Joined: null, HasSASLPass: false, HasNickServPass: false,
 }
 
 /** A new network for a server you found (irc:// link, search result): name guessed, your usual nick filled in. */
@@ -32,13 +32,13 @@ export const saveNetwork = (n: Network & { ForgetSASLPass?: boolean; ForgetNickS
   return api("PUT", `/api/networks/${encodeURIComponent(Name)}`, body)
 }
 
-export function NetworksScreen({ s, openConsole }: { s: Dccd; openConsole: (network: string) => void }) {
+export function NetworksScreen({ s, openConsole }: { s: Dccd; openConsole: (network: string, channel?: string) => void }) {
   const [editing, setEditing] = useState<Network | null>(null)
 
   return (
     <>
       <ScreenHeader title="Networks">
-        <Button variant="outline" onClick={() => setEditing(blank)}><Plus />Add</Button>
+        <Button onClick={() => setEditing(blank)}><Plus />Add network</Button>
       </ScreenHeader>
 
       <div className="grid gap-3 px-4 lg:grid-cols-2 lg:px-6">
@@ -61,15 +61,16 @@ export function NetworksScreen({ s, openConsole }: { s: Dccd; openConsole: (netw
               <div className={cn("mt-3 flex items-center gap-1.5 text-xs", n.Connected ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground")}>
                 <span className={cn("size-2 rounded-full", tone)} />{status}
               </div>
-              {!!n.Channels?.length && (
+              {!!n.JoinFirst?.length && (
                 <div className="mt-3 flex flex-wrap gap-1.5">
-                  {n.Channels.map(c => (
-                    <span key={c.Name} className="inline-flex items-center gap-0.5 rounded-md border px-2 py-0.5 text-xs">
-                      <Hash className="size-3" />{c.Name.replace(/^#/, "")}{c.Key && <Lock className="ml-0.5 size-3 text-muted-foreground" />}
-                    </span>
+                  {n.JoinFirst.map(c => (
+                    <button key={c.Name} type="button" onClick={() => openConsole(n.Name, c.Name)} title={`Joined first: the network requires it. Open ${c.Name} in the console`} className="inline-flex items-center gap-0.5 rounded-md border border-dashed px-2 py-0.5 text-xs hover:bg-muted">
+                      <span className="mr-1 text-muted-foreground">first</span><Hash className="size-3" />{c.Name.replace(/^#/, "")}{c.Key && <Lock className="ml-0.5 size-3 text-muted-foreground" />}
+                    </button>
                   ))}
                 </div>
               )}
+              <BotChannels n={n} open={c => openConsole(n.Name, c)} />
               <div className="mt-3 flex gap-2 border-t pt-3">
                 <Button variant="outline" size="sm" onClick={() => setEditing(n)}><Pencil />Edit</Button>
                 <Button variant="outline" size="sm" onClick={() => openConsole(n.Name)}><Terminal />Console</Button>
@@ -104,7 +105,7 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose, saveLabel }
   saveLabel?: string
 }) {
   const [n, setN] = useState<Network>(blank)
-  const [chans, setChans] = useState("")
+  const [first, setFirst] = useState("")
   const [forget, setForget] = useState({ SASLPass: false, NickServPass: false })
   const del = useConfirm()
   const isNew = !!network && !s.networks.some(x => x.Name === network.Name)
@@ -113,16 +114,20 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose, saveLabel }
     if (!network) return
     setN(network)
     setForget({ SASLPass: false, NickServPass: false })
-    setChans((network.Channels ?? []).map(c => `${c.Name} ${c.Key}`.trim()).join("\n"))
+    const lines = (l: Channel[] | null) => (l ?? []).map(c => `${c.Name} ${c.Key}`.trim()).join("\n")
+
+    setFirst(lines(network.JoinFirst))
   }, [network])
 
   const set = <K extends keyof Network>(k: K, v: Network[K]) => setN(prev => ({ ...prev, [k]: v }))
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
-    const Channels = chans.split("\n").map(l => l.trim().split(/\s+/)).filter(p => p[0])
+    const parse = (s: string) => s.split("\n").map(l => l.trim().split(/\s+/)).filter(p => p[0])
       .map(([name, Key = ""]) => ({ Name: name.startsWith("#") ? name : `#${name}`, Key }))
-    const body = { ...n, Channels, ForgetSASLPass: forget.SASLPass && !n.SASLPass, ForgetNickServPass: forget.NickServPass && !n.NickServPass }
+    const JoinFirst = parse(first)
+    const Channels = (n.Channels ?? []).filter(c => !JoinFirst.some(f => f.Name.toLowerCase() === c.Name.toLowerCase())) // listed once, as join first
+    const body = { ...n, Channels, JoinFirst, ForgetSASLPass: forget.SASLPass && !n.SASLPass, ForgetNickServPass: forget.NickServPass && !n.NickServPass }
     if (await act(saveNetwork(body),isNew ? `Added ${n.Name}, connecting` : `Saved ${n.Name}`)) { onSaved?.({ ...n, Channels }); onClose() }
   }
 
@@ -201,9 +206,9 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose, saveLabel }
           </section>
 
           <section className="space-y-4">
-            <Field id="net-chans" label="Channels to join" help="Joined after every connect. Many bots only send packs to people in their channel. One per line; add the key after a space if the channel has one.">
-              <Textarea id="net-chans" rows={3} className="font-mono text-[13px]" placeholder={"#channel\n#private key"}
-                value={chans} onChange={e => setChans(e.target.value)} autoCapitalize="off" spellCheck={false} />
+            <Field id="net-first" label="Join first" help="Only if the network requires it: channels you must be in before any bot sends to you, such as a #news channel named in the network's rules. Joined before the bot channels; packs wait until you're in. Usually empty.">
+              <Textarea id="net-first" rows={2} className="font-mono text-[13px]" placeholder="#news"
+                value={first} onChange={e => setFirst(e.target.value)} autoCapitalize="off" spellCheck={false} />
             </Field>
           </section>
         </div>
@@ -283,5 +288,48 @@ export function IrcLinks({ onLink }: { onLink: (l: IrcLink) => void }) {
         <Button type="submit" variant="secondary" disabled={!paste.trim()}>Open</Button>
       </form>
     </section>
+  )
+}
+
+/** The channels where this network's bots listen: joined on every connect. Removing one leaves it right away. */
+function BotChannels({ n, open }: { n: Network; open: (channel: string) => void }) {
+  const [adding, setAdding] = useState<string | null>(null)
+  const chans = n.Channels ?? []
+  const save = (Channels: Channel[], ok: string) => act(saveNetwork({ ...n, Channels }), ok)
+
+  async function add(e: React.FormEvent) {
+    e.preventDefault()
+    const [name, Key = ""] = (adding ?? "").trim().split(/\s+/)
+    if (!name) return setAdding(null)
+    const Name = name.startsWith("#") ? name : `#${name}`
+    if (chans.some(c => c.Name.toLowerCase() === Name.toLowerCase())) return setAdding(null)
+    if (await save([...chans, { Name, Key }], `Joining ${Name}`)) setAdding(null)
+  }
+
+  return (
+    <div className="mt-3 space-y-1.5">
+      <div className="text-xs text-muted-foreground">Bot channels</div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {chans.map(c => (
+          <span key={c.Name} className="inline-flex items-center gap-0.5 rounded-md border py-0.5 pl-2 text-xs">
+            <button type="button" onClick={() => open(c.Name)} title={`Open ${c.Name} in the console`} className="inline-flex items-center gap-0.5 hover:underline">
+              <Hash className="size-3" />{c.Name.replace(/^#/, "")}{c.Key && <Lock className="ml-0.5 size-3 text-muted-foreground" />}
+            </button>
+            <button type="button" aria-label={`Leave ${c.Name}`} title={`Leave ${c.Name}`} className="ml-0.5 rounded px-1 text-muted-foreground hover:text-foreground"
+              onClick={() => save(chans.filter(x => x !== c), `Left ${c.Name}`)}><X className="size-3" /></button>
+          </span>
+        ))}
+        {adding === null ? (
+          <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => setAdding("")}><Plus className="size-3" />Add channel</Button>
+        ) : (
+          <form onSubmit={add} className="flex items-center gap-1">
+            <Input autoFocus aria-label="Channel to add" placeholder="#channel key" className="h-7 w-36 text-xs" autoCapitalize="off" spellCheck={false}
+              value={adding} onChange={e => setAdding(e.target.value)} onKeyDown={e => e.key === "Escape" && setAdding(null)} />
+            <Button type="submit" size="sm" className="h-7">Join</Button>
+          </form>
+        )}
+      </div>
+      {!chans.length && adding === null && <p className="text-xs text-muted-foreground">Where bots listen. Queueing from Search or a link adds one.</p>}
+    </div>
   )
 }

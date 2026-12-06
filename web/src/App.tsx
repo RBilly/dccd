@@ -1,26 +1,27 @@
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
-import { Download as DownloadIcon, LogOut, Search as SearchIcon, Server, Settings as SettingsIcon, Terminal } from "lucide-react"
+import { Download as DownloadIcon, LogOut, Search as SearchIcon, Server, Settings as SettingsIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Toaster } from "@/components/ui/sonner"
 import { api, url, useDccd, type Dccd, type Network } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { parseIrcUrl, type IrcLink } from "@/lib/format"
+import { enablePush } from "@/lib/notify"
 import { act } from "@/components/common"
 import { Login } from "@/components/login"
 import { DownloadsScreen } from "@/components/downloads"
 import { NetworkForm, NetworksScreen, prefilled, saveNetwork } from "@/components/networks"
 import { AddPacks } from "@/components/add-packs"
-import { ConsoleScreen } from "@/components/console"
+import { ConsolePanel, type ConsoleAt } from "@/components/console"
 import { SettingsScreen } from "@/components/settings"
 import { SearchScreen } from "@/components/search"
 
-type Screen = "downloads" | "search" | "networks" | "console" | "settings"
+type Screen = "downloads" | "search" | "networks" | "settings"
 
 export default function App() {
   const s = useDccd()
   const [screen, setScreen] = useState<Screen>("downloads")
-  const [consoleNet, setConsoleNet] = useState<string>()
+  const [consoleAt, setConsoleAt] = useState<ConsoleAt | null>(null)
   const [newNet, setNewNet] = useState<{ net: Network; channel: string } | null>(null) // link to a server not added yet
   const [packsFor, setPacksFor] = useState<{ network: string; channel: string; note: string } | null>(null)
 
@@ -29,7 +30,8 @@ export default function App() {
   async function openLink(l: IrcLink) {
     const known = s.networks.find(n => n.Host.toLowerCase() === l.host)
     if (!known) { setNewNet({ net: prefilled(s, l), channel: l.channel }); return }
-    const listed = !l.channel || (known.Channels ?? []).some(c => c.Name.toLowerCase() === l.channel.toLowerCase())
+    // The link's channel is where its bots listen: keep it in the network's bot channels (joined now and on every connect).
+    const listed = !l.channel || [...known.JoinFirst ?? [], ...known.Channels ?? []].some(c => c.Name.toLowerCase() === l.channel.toLowerCase())
     if (!listed || known.Disabled) {
       const Channels = listed ? known.Channels : [...(known.Channels ?? []), { Name: l.channel, Key: l.key }]
       if (!await act(saveNetwork({ ...known, Disabled: false, Channels }))) return
@@ -41,6 +43,9 @@ export default function App() {
     setScreen("downloads")
     setPacksFor({ network, channel, note: `${connected ? "PackRate is in" : "PackRate joins"} ${where}${connected ? "" : " once connected"}. Paste the /msg line from the pack list, or enter the bot and pack number.` })
   }
+
+  // Browsers that already allow notifications get pushes (renewing the subscription if the server lost it).
+  useEffect(() => { if (s.authed) enablePush().catch(() => {}) }, [s.authed])
 
   // Clicked irc:// links arrive as /open?url=... (set up in Settings); after login if needed.
   useEffect(() => {
@@ -58,7 +63,6 @@ export default function App() {
     { id: "downloads", label: "Downloads", icon: DownloadIcon },
     { id: "search", label: "Search", icon: SearchIcon },
     { id: "networks", label: "Networks", icon: Server, dot: s.networks.some(n => !n.Disabled && !n.Connected) },
-    { id: "console", label: "Console", icon: Terminal },
     { id: "settings", label: "Settings", icon: SettingsIcon },
   ] as const
   const logout = () => act(api("POST", "/logout")).then(() => s.setAuthed(false))
@@ -66,20 +70,19 @@ export default function App() {
   return (
     <div className="mx-auto flex min-h-dvh max-w-2xl flex-col lg:max-w-none lg:flex-row">
       <Sidebar s={s} tabs={tabs} screen={screen} setScreen={setScreen} logout={logout}
-        openConsole={n => { setConsoleNet(n); setScreen("console") }} />
+        openConsole={n => setConsoleAt({ network: n })} />
 
       <main className="min-w-0 flex-1 pb-20 lg:pb-0">
         {screen === "downloads" && <DownloadsScreen s={s} logout={logout} />}
         {screen === "networks" && <NetworksScreen s={s}
-          openConsole={n => { setConsoleNet(n); setScreen("console") }} />}
+          openConsole={(network, channel) => setConsoleAt({ network, channel })} />}
         {screen === "settings" && <SettingsScreen s={s} onLink={openLink} />}
         {screen === "search" && <SearchScreen s={s} />}
-        {screen === "console" && <ConsoleScreen s={s} network={consoleNet} setNetwork={setConsoleNet} />}
       </main>
 
       {/* phone: bottom bar */}
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
-        <div className="mx-auto grid h-16 max-w-2xl grid-cols-5">
+        <div className="mx-auto grid h-16 max-w-2xl grid-cols-4">
           {tabs.map(t => (
             <button key={t.id} onClick={() => setScreen(t.id)} aria-current={screen === t.id ? "page" : undefined}
               className={cn("flex flex-col items-center justify-center gap-1 text-[11px]",
@@ -96,6 +99,7 @@ export default function App() {
       <NetworkForm s={s} network={newNet?.net ?? null} onClose={() => setNewNet(null)}
         onSaved={n => newNet && askPacks(n.Name, newNet.channel, false)} saveLabel="Add and join"
         purpose={newNet ? `The link points to ${newNet.net.Host}, which isn't one of your networks yet. Check your nick and add it; then PackRate joins ${newNet.channel || "the server"}.` : undefined} />
+      <ConsolePanel s={s} at={consoleAt} onClose={() => setConsoleAt(null)} />
       <AddPacks s={s} open={!!packsFor} onOpenChange={o => !o && setPacksFor(null)}
         initialNetwork={packsFor?.network} initialChannel={packsFor?.channel} note={packsFor?.note} />
       <Toaster position="top-center" />

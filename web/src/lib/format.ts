@@ -25,7 +25,7 @@ export const label: Record<State, string> = {
   retry_wait: "Retrying",
   done: "Done",
   failed: "Failed",
-  cancelled: "Cancelled",
+  cancelled: "Paused",
   removed: "Removed",
 }
 
@@ -35,9 +35,9 @@ export function tabOf(d: Download): Tab {
   switch (d.State) {
     case "queued":
     case "bot_queued":
+    case "cancelled": // paused
       return "waiting"
     case "done":
-    case "cancelled":
       return "done"
     default:
       return "active" // includes failed and retrying, so problems stay in sight
@@ -109,3 +109,15 @@ export function parsePacks(s: string): number[] | null {
   }
   return out.length ? out : null
 }
+
+/** "just now", "12 min ago", "5 h ago", "2 d ago"; older than a month: the date. */
+export function ago(iso: string, now = Date.now()): string {
+  const s = (now - new Date(iso).getTime()) / 1000
+  if (s < 60) return "just now"
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`
+  if (s < 30 * 86400) return `${Math.floor(s / 86400)} d ago`
+  return new Date(iso).toLocaleDateString([], { dateStyle: "medium" })
+}
+
+export const tries = (n: number) => (n <= 1 ? "1st try" : `${n} tries`)

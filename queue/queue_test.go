@@ -234,3 +234,32 @@ func TestOfflineNetworkWaits(t *testing.T) {
 	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 1")
 	waitState(t, q, d.ID, Requested)
 }
+
+func TestRetryNow(t *testing.T) {
+	q, sent := newQueue(t)
+	d := q.Add("net", "Bot", "", 1, "")
+	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 1")
+	q.Retry(d.ID) // still waiting for an answer: ask again now, same attempt
+	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 1")
+	if got := waitState(t, q, d.ID, Requested); got.Attempts != 1 {
+		t.Errorf("attempts %d, want 1", got.Attempts)
+	}
+}
+
+func TestResumeIgnored(t *testing.T) {
+	resumeWait = 50 * time.Millisecond
+	q, sent := newQueue(t)
+	data := bytes.Repeat([]byte("0123456789"), 10_000)
+	os.WriteFile(filepath.Join(q.Dir, "a.bin.part"), []byte("garbage"), 0o644)
+	d := q.Add("net", "Bot", "", 1, "")
+	expectSent(t, sent, "net PRIVMSG Bot :XDCC SEND 1")
+	q.Incoming("net", "Bot", offer("a.bin", bot(t, data, 0), len(data)))
+	<-sent // the RESUME, which this bot ignores
+	got := waitState(t, q, d.ID, Done)
+	if b, _ := os.ReadFile(got.Path); !bytes.Equal(b, data) || !got.NoResume {
+		t.Fatalf("want the whole file from the start and NoResume: %+v", got)
+	}
+	if next := q.Add("net", "bot", "", 2, ""); !next.NoResume {
+		t.Error("later packs from the bot should know it doesn't resume")
+	}
+}

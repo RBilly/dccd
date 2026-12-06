@@ -22,9 +22,10 @@ type Network struct {
 	Nick         string
 	SASLUser     string // SASL PLAIN when set
 	SASLPass     string
-	NickServPass string // IDENTIFY on connect when set
-	Channels     []Channel
-	Disabled     bool // ignored by Manager; callers don't Start disabled networks
+	NickServPass string    // IDENTIFY on connect when set
+	JoinFirst    []Channel // required by the network before any bot sends; joined first, requests wait for them
+	Channels     []Channel // where bots listen; joined after JoinFirst
+	Disabled     bool      // ignored by Manager; callers don't Start disabled networks
 }
 
 // Manager is ready to use as a zero value. OnEvent, if set, sees every event
@@ -39,7 +40,8 @@ type Manager struct {
 type conn struct {
 	c      *girc.Client
 	cancel context.CancelFunc
-	chans  []Channel // rejoined on every connect; guarded by Manager.mu
+	first  []Channel // Network.JoinFirst; guarded by Manager.mu
+	chans  []Channel // Network.Channels; both rejoined on every connect
 }
 
 // Start connects n (replacing any running connection of the same name) and
@@ -53,7 +55,7 @@ func (m *Manager) Start(n Network) {
 		cfg.SASL = &girc.SASLPlain{User: n.SASLUser, Pass: n.SASLPass}
 	}
 	c := girc.New(cfg)
-	k := &conn{c, cancel, n.Channels}
+	k := &conn{c, cancel, n.JoinFirst, n.Channels}
 	c.Handlers.Add(girc.CONNECTED, func(c *girc.Client, _ girc.Event) {
 		if ctx.Err() != nil { // stopped while we were still dialing/registering
 			c.Close()
@@ -63,7 +65,7 @@ func (m *Manager) Start(n Network) {
 			c.Cmd.Message("NickServ", "IDENTIFY "+n.NickServPass)
 		}
 		m.mu.Lock()
-		chans := k.chans
+		chans := slices.Concat(k.first, k.chans)
 		m.mu.Unlock()
 		for _, ch := range chans {
 			join(c, ch)
@@ -125,15 +127,17 @@ func (m *Manager) Client(name string) *girc.Client {
 	return nil
 }
 
-// SetChannels changes a running network's channel list without reconnecting:
+// SetChannels changes a running network's channel lists without reconnecting:
 // new channels are joined now, dropped ones parted. Returns false if the
 // network isn't started.
-func (m *Manager) SetChannels(name string, chans []Channel) bool {
+func (m *Manager) SetChannels(name string, first, bots []Channel) bool {
+	chans := slices.Concat(first, bots)
 	m.mu.Lock()
 	k := m.conns[name]
 	var old []Channel
 	if k != nil {
-		old, k.chans = k.chans, chans
+		old = slices.Concat(k.first, k.chans)
+		k.first, k.chans = first, bots
 	}
 	m.mu.Unlock()
 	if k == nil {
@@ -163,4 +167,29 @@ func join(c *girc.Client, ch Channel) {
 	} else {
 		c.Cmd.Join(ch.Name)
 	}
+}
+
+// Ready reports whether requests can go out on the network: connected and in
+// every configured channel (JoinFirst: some networks only let you download
+// from bots once you're in a given channel), or connected for longer than
+// grace, in case a channel never lets us in.
+func (m *Manager) Ready(name string, grace time.Duration) bool {
+	m.mu.Lock()
+	k := m.conns[name]
+	m.mu.Unlock()
+	if k == nil || !k.c.IsConnected() {
+		return false
+	}
+	if since, err := k.c.ConnSince(); err == nil && *since > grace {
+		return true
+	}
+	m.mu.Lock()
+	chans := slices.Concat(k.first, k.chans) // bot channels too: a request joining one itself would race the join on connect
+	m.mu.Unlock()
+	for _, ch := range chans {
+		if !k.c.IsInChannel(ch.Name) {
+			return false
+		}
+	}
+	return true
 }

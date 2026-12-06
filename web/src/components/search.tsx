@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Check, Download as DownloadIcon, Loader2, Plus, Search as SearchIcon, SearchX } from "lucide-react"
+import { Check, Download as DownloadIcon, Loader2, Plus, Search as SearchIcon, SearchX, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import { Input } from "@/components/ui/input"
@@ -76,7 +76,11 @@ export function SearchScreen({ s }: { s: Dccd }) {
           <div className="relative flex-1">
             <SearchIcon className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="File name, e.g. linux magazine"
-              aria-label="Search packs" className="pl-9" autoCapitalize="off" enterKeyHint="search" />
+              aria-label="Search packs" className="pl-9 pr-9 [&::-webkit-search-cancel-button]:appearance-none" autoCapitalize="off" enterKeyHint="search" />
+            {q && (
+              <Button type="button" variant="ghost" size="icon-sm" aria-label="Clear search" className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground"
+                onClick={e => { setQ(""); (e.currentTarget.previousElementSibling as HTMLInputElement).focus() }}><X /></Button>
+            )}
           </div>
           <Button type="submit" disabled={loading || q.trim().length < 2}>
             {loading ? <Loader2 className="animate-spin" /> : <SearchIcon />}<span className="max-sm:sr-only">Search</span>

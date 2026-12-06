@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/lrstanley/girc"
 
 	"dccd/irc"
@@ -52,9 +53,14 @@ type state struct {
 	Settings  settings
 	Networks  []irc.Network
 	Downloads []queue.Download
+	Push      []webpush.Subscription // browsers to notify when a download finishes
 }
 
 const logLines = 300
+
+// joinGrace: how long requests wait after connecting for the network's channels
+// to be joined. joinSettle: pause between joining a bot's channel and asking it.
+var joinGrace, joinSettle = 30 * time.Second, 5 * time.Second
 
 // version is set at build time: -ldflags "-X main.version=1.2.3".
 var version = "dev"
@@ -68,18 +74,23 @@ type logEntry struct {
 }
 
 type app struct {
-	path  string
-	q     *queue.Queue
-	irc   *irc.Manager
-	hub   hub
-	dirty atomic.Bool
-	tried sync.Map // "id file" keys already sent to the poster lookup
+	path   string
+	q      *queue.Queue
+	irc    *irc.Manager
+	hub    hub
+	dirty  atomic.Bool
+	tried  sync.Map // "id file" keys already sent to the poster lookup
+	pushed sync.Map // download IDs already announced as finished
+	vapid  vapid
 
 	mu       sync.Mutex // guards the fields below
 	settings settings
 	networks []irc.Network
 	logs     map[string][]logEntry
-	guard    *guard // set by routes
+	guard    *guard                 // set by routes
+	speeds   map[int][]int64        // bytes/s every speedEvery while transferring, last 10 min; memory only
+	subs     []webpush.Subscription // browsers to push "download finished" to
+	received map[int]int64          // Received at the last sample
 }
 
 func main() {
@@ -96,6 +107,7 @@ func main() {
 	defer stop()
 	go func() {
 		for range time.Tick(5 * time.Second) {
+			a.sampleSpeeds()
 			if a.dirty.Swap(false) {
 				a.save()
 			}
@@ -141,24 +153,32 @@ func newApp(dataDir, dlDir string) (*app, error) {
 	if err != nil {
 		return nil, fmt.Errorf("loading %s: %w", a.path, err)
 	}
-	a.settings, a.networks = st.Settings, st.Networks
+	a.settings, a.networks, a.subs = st.Settings, st.Networks, st.Push
+	if a.vapid, err = loadVAPID(dataDir); err != nil {
+		return nil, fmt.Errorf("push keys: %w", err)
+	}
 	a.q = &queue.Queue{
-		Dir:  dlDir,
-		Send: a.send,
-		Online: func(network string) bool {
-			c := a.irc.Client(network)
-			return c != nil && c.IsConnected()
-		},
+		Dir:    dlDir,
+		Send:   a.send,
+		Online: func(network string) bool { return a.irc.Ready(network, joinGrace) },
 		OnChange: func(d queue.Download) {
 			a.dirty.Store(true)
 			a.hub.publish("download", d)
 			a.findPoster(d)
+			if d.State == queue.Done {
+				if _, seen := a.pushed.LoadOrStore(d.ID, true); !seen {
+					go a.pushDone(d) // not here: the queue is locked
+				}
+			}
 		},
 	}
 	a.settings.apply(a.q)
 	a.irc = &irc.Manager{OnEvent: a.onIRC}
 	a.q.Restore(st.Downloads)
 	for _, d := range a.q.List() {
+		if d.State == queue.Done {
+			a.pushed.Store(d.ID, true) // finished before this run: announced already
+		}
 		a.findPoster(d)
 	}
 	for _, n := range a.networks {
@@ -202,7 +222,7 @@ func load(path string) (state, error) {
 // save writes state.json atomically so a crash mid-write can't lose the queue.
 func (a *app) save() {
 	a.mu.Lock()
-	st := state{Settings: a.settings, Networks: a.networks, Downloads: a.q.List()}
+	st := state{Settings: a.settings, Networks: a.networks, Downloads: a.q.List(), Push: a.subs}
 	b, err := json.MarshalIndent(st, "", "  ")
 	a.mu.Unlock()
 	if err == nil {
@@ -237,24 +257,46 @@ func (a *app) findPoster(d queue.Download) {
 	}()
 }
 
-// send is the queue's way out to IRC.
+// send is the queue's way out to IRC. A request joining the bot's channel
+// first waits until the server confirms the join, then joinSettle more: bots
+// ignore requests from people who aren't in their channel yet, and some only
+// accept them after a few seconds there.
 func (a *app) send(network string, lines ...string) {
 	c := a.irc.Client(network)
 	if c == nil || !c.IsConnected() {
 		log.Printf("%s not connected, dropped: %q", network, lines) // the queue's timeout retries
 		return
 	}
-	// The queue joins a download's channel before each request; skip it if we're already there.
+	var joins []string
 	lines = slices.DeleteFunc(lines, func(l string) bool {
 		ch, ok := strings.CutPrefix(l, "JOIN ")
-		return ok && !strings.Contains(ch, " ") && c.IsInChannel(ch)
+		if ok && !c.IsInChannel(strings.Fields(ch)[0]) {
+			joins = append(joins, l)
+		}
+		return ok
 	})
-	if len(lines) == 0 {
-		return
+	if len(joins) > 0 {
+		if !a.sendRaw(network, c, joins...) {
+			return
+		}
+		deadline := time.Now().Add(15 * time.Second)
+		for _, l := range joins {
+			for ch := strings.Fields(l[len("JOIN "):])[0]; !c.IsInChannel(ch) && time.Now().Before(deadline); {
+				time.Sleep(200 * time.Millisecond)
+			}
+		}
+		time.Sleep(joinSettle)
 	}
+	if len(lines) > 0 {
+		a.sendRaw(network, c, lines...)
+	}
+}
+
+// sendRaw sends lines and shows them in the console.
+func (a *app) sendRaw(network string, c *girc.Client, lines ...string) bool {
 	if err := c.Cmd.SendRaw(lines...); err != nil {
 		log.Printf("%s: %v", network, err)
-		return
+		return false
 	}
 	for _, l := range lines {
 		e := logEntry{Text: strings.ReplaceAll(l, "\x01", "")} // CTCP markers
@@ -263,6 +305,7 @@ func (a *app) send(network string, lines ...string) {
 		}
 		a.addLog(network, e)
 	}
+	return true
 }
 
 // logKey picks the history an entry belongs to: "network" for server notices
@@ -291,13 +334,15 @@ func (a *app) onIRC(network string, e girc.Event) {
 	}
 	switch e.Command {
 	case girc.CONNECTED:
-		a.q.Kick() // downloads held back while the network was down can go now
+		a.q.Kick()                          // downloads held back while the network was down can go now
+		time.AfterFunc(joinGrace, a.q.Kick) // even if a required channel never let us in
 		a.hub.publish("network", network)
 	case girc.DISCONNECTED:
 		a.hub.publish("network", network)
 	case girc.JOIN, girc.PART, girc.KICK: // our channel list may have changed
 		if c := a.irc.Client(network); c != nil && e.Source != nil && strings.EqualFold(e.Source.Name, c.GetNick()) {
 			a.hub.publish("network", network)
+			a.q.Kick() // a required channel may have been the last thing missing
 		}
 	}
 	switch line, ok := e.Pretty(); {
@@ -379,4 +424,34 @@ func writable(dir string) error {
 	}
 	f.Close()
 	return os.Remove(f.Name())
+}
+
+const speedEvery, speedSamples = 5 * time.Second, 120 // 10 minutes of history per transfer
+
+// sampleSpeeds records each running transfer's speed since the last call (every
+// speedEvery), for the chart in a download's details. Transfers that stopped lose theirs.
+func (a *app) sampleSpeeds() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.speeds == nil {
+		a.speeds, a.received = map[int][]int64{}, map[int]int64{}
+	}
+	running := map[int]bool{}
+	for _, d := range a.q.List() {
+		if d.State != queue.Transferring {
+			continue
+		}
+		running[d.ID] = true
+		if prev, ok := a.received[d.ID]; ok && d.Received >= prev {
+			s := append(a.speeds[d.ID], (d.Received-prev)*int64(time.Second)/int64(speedEvery))
+			a.speeds[d.ID] = s[max(0, len(s)-speedSamples):]
+		}
+		a.received[d.ID] = d.Received
+	}
+	for id := range a.received {
+		if !running[id] {
+			delete(a.received, id)
+			delete(a.speeds, id)
+		}
+	}
 }
