@@ -154,6 +154,13 @@ func newApp(dataDir, dlDir string) (*app, error) {
 		return nil, fmt.Errorf("loading %s: %w", a.path, err)
 	}
 	a.settings, a.networks, a.subs = st.Settings, st.Networks, st.Push
+	for i := range a.networks { // saved before login methods: the filled-in password tells which
+		if n := &a.networks[i]; n.Login == "" && n.SASLUser != "" {
+			n.Login = irc.LoginSASL
+		} else if n.Login == "" && n.NickServPass != "" {
+			n.Login = irc.LoginNickServ
+		}
+	}
 	if a.vapid, err = loadVAPID(dataDir); err != nil {
 		return nil, fmt.Errorf("push keys: %w", err)
 	}
@@ -372,6 +379,15 @@ func (a *app) onIRC(network string, e girc.Event) {
 		a.q.Kick()                          // downloads held back while the network was down can go now
 		time.AfterFunc(joinGrace, a.q.Kick) // even if a required channel never let us in
 		a.hub.publish("network", network)
+		a.mu.Lock()
+		ran := 0
+		if i := slices.IndexFunc(a.networks, func(n irc.Network) bool { return n.Name == network }); i >= 0 {
+			ran = len(a.networks[i].Commands)
+		}
+		a.mu.Unlock()
+		if ran > 0 { // not the commands themselves: they often hold a password
+			a.addLog(network, logEntry{From: "*", Text: fmt.Sprintf("Sent %d connect command(s)", ran)})
+		}
 	case girc.DISCONNECTED:
 		a.hub.publish("network", network)
 	case girc.JOIN, girc.PART, girc.KICK: // our channel list may have changed
@@ -393,21 +409,6 @@ func (a *app) onIRC(network string, e girc.Event) {
 		}
 		a.addLog(network, logEntry{From: "*", To: to, Text: line})
 	}
-}
-
-// ircLine turns console input into a raw IRC line: "/msg bot hi" -> "PRIVMSG bot :hi",
-// "/join #c" -> "JOIN #c"; anything without a leading slash is sent raw.
-func ircLine(s string) string {
-	s = strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(s))
-	if !strings.HasPrefix(s, "/") {
-		return s
-	}
-	cmd, rest, _ := strings.Cut(s[1:], " ")
-	if strings.EqualFold(cmd, "msg") {
-		target, text, _ := strings.Cut(rest, " ")
-		return "PRIVMSG " + target + " :" + text
-	}
-	return strings.TrimSpace(strings.ToUpper(cmd) + " " + rest)
 }
 
 // hub fans events out to every open /api/events stream.

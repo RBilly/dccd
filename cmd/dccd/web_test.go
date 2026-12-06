@@ -66,15 +66,15 @@ func TestServerEndToEnd(t *testing.T) {
 		t.Fatalf("put network: %d", r.StatusCode)
 	}
 	// IRC passwords are write-only: kept when the browser sends them back empty, cleared on request.
-	if r := do("PUT", "/api/networks/acct", `{"Host":"127.0.0.1","Port":1,"Nick":"me","SASLUser":"me","SASLPass":"s3cret","NickServPass":"ns","Disabled":true}`); r.StatusCode != 200 {
+	if r := do("PUT", "/api/networks/acct", `{"Host":"127.0.0.1","Port":1,"Nick":"me","Login":"sasl","SASLUser":"me","SASLPass":"s3cret","NickServPass":"ns","Disabled":true}`); r.StatusCode != 200 {
 		t.Fatalf("put network with passwords: %d", r.StatusCode)
 	}
 	if body := get("/api/state"); strings.Contains(body, "s3cret") || !strings.Contains(body, `"HasSASLPass":true`) {
 		t.Errorf("state leaks or loses the saved password: %s", body)
 	}
-	do("PUT", "/api/networks/acct", `{"Host":"127.0.0.1","Port":1,"Nick":"me2","SASLUser":"me","Disabled":true,"ForgetNickServPass":true}`)
+	do("PUT", "/api/networks/acct", `{"Host":"127.0.0.1","Port":1,"Nick":"me2","Login":"sasl","SASLUser":"me","Disabled":true}`)
 	if n := a.networks[1]; n.SASLPass != "s3cret" || n.NickServPass != "" {
-		t.Errorf("after edit: SASLPass %q (want kept), NickServPass %q (want cleared)", n.SASLPass, n.NickServPass)
+		t.Errorf("after edit: SASLPass %q (want kept), NickServPass %q (want cleared: not the login method)", n.SASLPass, n.NickServPass)
 	}
 	do("DELETE", "/api/networks/acct", "")
 	if r := do("PUT", "/api/networks/bad", `{"Host":"","Nick":"me"}`); r.StatusCode != 400 {
@@ -124,8 +124,8 @@ func TestIrcLine(t *testing.T) {
 		"PRIVMSG x :raw":        "PRIVMSG x :raw",
 		"/msg a b\r\nQUIT":      "PRIVMSG a :bQUIT", // no smuggled second command
 	} {
-		if got := ircLine(in); got != want {
-			t.Errorf("ircLine(%q) = %q, want %q", in, got, want)
+		if got := irc.Line(in); got != want {
+			t.Errorf("irc.Line(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

@@ -3,8 +3,11 @@ package irc
 
 import (
 	"context"
+	"crypto/tls"
 	"log"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,15 +17,60 @@ import (
 
 type Channel struct{ Name, Key string }
 
+// Login methods.
+const (
+	LoginSASL        = "sasl"         // SASL PLAIN while connecting
+	LoginPass        = "pass"         // server password (PASS)
+	LoginNickServ    = "nickserv"     // /msg NickServ IDENTIFY
+	LoginNickServCmd = "nickserv-cmd" // /NICKSERV IDENTIFY
+)
+
+// Line turns console input into a raw IRC line: "/msg bot hi" -> "PRIVMSG bot :hi",
+// "/join #c" -> "JOIN #c"; anything without a leading slash is sent raw.
+func Line(s string) string {
+	s = strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "").Replace(s))
+	if !strings.HasPrefix(s, "/") {
+		return s
+	}
+	cmd, rest, _ := strings.Cut(s[1:], " ")
+	if strings.EqualFold(cmd, "msg") {
+		target, text, _ := strings.Cut(rest, " ")
+		return "PRIVMSG " + target + " :" + text
+	}
+	return strings.TrimSpace(strings.ToUpper(cmd) + " " + rest)
+}
+
+// addresses lists where n can be reached: its server first, then Servers
+// ("host:port" or HexChat's "host/port"; no port means n.Port).
+func addresses(n Network) []string {
+	out := []string{net.JoinHostPort(n.Host, strconv.Itoa(n.Port))}
+	for _, s := range n.Servers {
+		s = strings.TrimSpace(strings.Replace(s, "/", ":", 1))
+		if s == "" {
+			continue
+		}
+		if _, _, err := net.SplitHostPort(s); err != nil {
+			s = net.JoinHostPort(s, strconv.Itoa(n.Port))
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
 type Network struct {
 	Name         string
 	Host         string
 	Port         int
 	TLS          bool
+	TLSInsecure  bool     // accept any certificate (self-signed, expired, wrong name)
+	Servers      []string // other addresses ("host:port"), tried in turn when one fails
 	Nick         string
-	SASLUser     string // SASL PLAIN when set
+	Login        string // "" none, LoginSASL, LoginPass, LoginNickServ or LoginNickServCmd
+	SASLUser     string // LoginSASL: SASL PLAIN
 	SASLPass     string
-	NickServPass string    // IDENTIFY on connect when set
+	ServerPass   string    // LoginPass: PASS
+	NickServPass string    // LoginNickServ / LoginNickServCmd: IDENTIFY on connect
+	Commands     []string  // sent on every connect after logging in, before joining: "msg bot invite me"
 	JoinFirst    []Channel // required by the network before any bot sends; joined first, requests wait for them
 	Channels     []Channel // where bots listen; joined after JoinFirst
 	Disabled     bool      // ignored by Manager; callers don't Start disabled networks
@@ -51,8 +99,14 @@ func (m *Manager) Start(n Network) {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	cfg := girc.Config{Server: n.Host, Port: n.Port, SSL: n.TLS, Nick: n.Nick, User: n.Nick, Name: n.Nick, Version: "dccd"}
-	if n.SASLUser != "" {
+	switch n.Login {
+	case LoginSASL:
 		cfg.SASL = &girc.SASLPlain{User: n.SASLUser, Pass: n.SASLPass}
+	case LoginPass:
+		cfg.ServerPass = n.ServerPass
+	}
+	if n.TLS && n.TLSInsecure {
+		cfg.TLSConfig = &tls.Config{InsecureSkipVerify: true}
 	}
 	c := girc.New(cfg)
 	k := &conn{c, cancel, n.JoinFirst, n.Channels}
@@ -61,14 +115,37 @@ func (m *Manager) Start(n Network) {
 			c.Close()
 			return
 		}
-		if n.NickServPass != "" {
+		switch {
+		case n.Login == LoginNickServ && n.NickServPass != "":
 			c.Cmd.Message("NickServ", "IDENTIFY "+n.NickServPass)
+		case n.Login == LoginNickServCmd && n.NickServPass != "":
+			c.Cmd.SendRaw("NICKSERV IDENTIFY " + n.NickServPass)
+		}
+		for _, cmd := range n.Commands { // HexChat style: the slash is optional
+			if cmd = strings.TrimSpace(cmd); cmd != "" {
+				c.Cmd.SendRaw(Line("/" + strings.TrimPrefix(cmd, "/")))
+			}
 		}
 		m.mu.Lock()
 		chans := slices.Concat(k.first, k.chans)
 		m.mu.Unlock()
 		for _, ch := range chans {
 			join(c, ch)
+		}
+	})
+	// Invite-only channels: a connect command often asks a bot for the invite,
+	// which arrives after our first JOIN failed. Join once invited.
+	c.Handlers.Add(girc.INVITE, func(c *girc.Client, e girc.Event) {
+		if len(e.Params) < 2 {
+			return
+		}
+		m.mu.Lock()
+		chans := slices.Concat(k.first, k.chans)
+		m.mu.Unlock()
+		for _, ch := range chans {
+			if strings.EqualFold(ch.Name, e.Params[1]) && !c.IsInChannel(ch.Name) {
+				join(c, ch)
+			}
 		}
 	})
 	if m.OnEvent != nil {
@@ -85,7 +162,11 @@ func (m *Manager) Start(n Network) {
 	go func() {
 		defer context.AfterFunc(ctx, c.Close)()
 		backoff := time.Second
-		for {
+		addrs := addresses(n)
+		for try := 0; ; try++ {
+			host, port, _ := net.SplitHostPort(addrs[try%len(addrs)]) // next server after each failure
+			c.Config.Server = host
+			c.Config.Port, _ = strconv.Atoi(port)
 			start := time.Now()
 			err := c.Connect()
 			if ctx.Err() != nil {
@@ -94,7 +175,7 @@ func (m *Manager) Start(n Network) {
 			if time.Since(start) > time.Minute {
 				backoff = time.Second
 			}
-			log.Printf("irc %s: disconnected (%v), retrying in %s", n.Name, err, backoff)
+			log.Printf("irc %s: disconnected from %s (%v), retrying in %s", n.Name, addrs[try%len(addrs)], err, backoff)
 			select {
 			case <-ctx.Done():
 				return

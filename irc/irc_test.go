@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -64,16 +65,21 @@ func TestManagerAutojoinReconnectStop(t *testing.T) {
 	}}
 	m.Start(Network{
 		Name: "test", Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, Nick: "tester",
-		NickServPass: "secret",
-		Channels:     []Channel{{Name: "#a"}, {Name: "#b", Key: "k"}},
+		Login: LoginNickServ, NickServPass: "secret",
+		Commands: []string{"msg PyClark enter #a pw", ""},
+		Channels: []Channel{{Name: "#a"}, {Name: "#b", Key: "k"}},
 	})
 	defer m.Stop("test")
 
 	s := accept(t, ln)
 	s.welcome()
 	s.expect("PRIVMSG NickServ :IDENTIFY secret")
+	s.expect("PRIVMSG PyClark :enter #a pw")
 	s.expect("JOIN #a")
 	s.expect("JOIN #b k")
+	io.WriteString(s.c, ":bot!b@h INVITE tester #B\r\n") // invite-only channel: joined once invited
+	s.expect("JOIN #b k")
+	io.WriteString(s.c, ":bot!b@h INVITE tester #other\r\n") // not ours: ignored
 	if got := <-welcomes; got != "test" {
 		t.Errorf("OnEvent network = %q", got)
 	}
@@ -104,5 +110,16 @@ func TestManagerAutojoinReconnectStop(t *testing.T) {
 	s.c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := io.Copy(io.Discard, s.r); err != nil {
 		t.Errorf("connection not closed after Stop: %v", err)
+	}
+}
+
+func TestAddresses(t *testing.T) {
+	got := addresses(Network{Host: "a.net", Port: 6667, Servers: []string{"b.eu/6668", "c.org:7000", "d.io", " "}})
+	want := []string{"a.net:6667", "b.eu:6668", "c.org:7000", "d.io:6667"}
+	if !slices.Equal(got, want) {
+		t.Errorf("addresses = %q, want %q", got, want)
+	}
+	if Line("/msg bot hi there") != "PRIVMSG bot :hi there" || Line("/join #c") != "JOIN #c" {
+		t.Error("Line")
 	}
 }

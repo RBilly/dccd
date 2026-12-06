@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
-import { Hash, Link, Lock, Pencil, Plug, Plus, Server, ServerOff, Terminal, Trash2, Unplug, X } from "lucide-react"
+import { Hash, Link, Lock, Pencil, Plug, Plus, Server, ServerOff, ShieldOff, Terminal, Trash2, Unplug, X } from "lucide-react"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 import { Sheet } from "./sheet"
@@ -13,8 +14,9 @@ import { toast } from "sonner"
 import { act, Field, ScreenHeader, useConfirm } from "./common"
 
 const blank: Network = {
-  Name: "", Host: "", Port: 6697, TLS: true, Nick: "", SASLUser: "", SASLPass: "", NickServPass: "",
-  JoinFirst: [], Channels: [], Disabled: false, Connected: false, Idle: false, CurrentNick: "", Joined: null, HasSASLPass: false, HasNickServPass: false,
+  Name: "", Host: "", Port: 6697, TLS: true, TLSInsecure: false, Servers: [], Nick: "", Login: "", SASLUser: "", SASLPass: "", ServerPass: "", NickServPass: "",
+  Commands: [], JoinFirst: [], Channels: [], Disabled: false, Connected: false, Idle: false, CurrentNick: "", Joined: null,
+  HasSASLPass: false, HasNickServPass: false, HasServerPass: false,
 }
 
 /** A new network for a server you found (irc:// link, search result): name guessed, your usual nick filled in. */
@@ -26,9 +28,12 @@ export function prefilled(s: Dccd, link: IrcLink): Network {
   }
 }
 
+type Secret = "SASLPass" | "NickServPass" | "ServerPass"
+type Forget = { [K in Secret as `Forget${K}`]?: boolean }
+
 // Empty password fields keep the saved ones; Forget* clears them.
-export const saveNetwork = (n: Network & { ForgetSASLPass?: boolean; ForgetNickServPass?: boolean }) => {
-  const { Name, Connected: _c, Idle: _i, CurrentNick: _n, Joined: _j, HasSASLPass: _hs, HasNickServPass: _hn, ...body } = n
+export const saveNetwork = (n: Network & Forget) => {
+  const { Name, Connected: _c, Idle: _i, CurrentNick: _n, Joined: _j, HasSASLPass: _hs, HasNickServPass: _hn, HasServerPass: _hp, ...body } = n
   return api("PUT", `/api/networks/${encodeURIComponent(Name)}`, body)
 }
 
@@ -105,6 +110,14 @@ export function NetworksScreen({ s, openConsole, onLink }: { s: Dccd; openConsol
   )
 }
 
+const loginHelp: Record<Network["Login"], string> = {
+  "": "Only needed if you registered your nick. Some bots only serve registered users.",
+  sasl: "Logs in while connecting. Preferred when the network supports it.",
+  pass: "A password for the server itself, sent before anything else. Some networks use it for your account too.",
+  nickserv: "Sends IDENTIFY to NickServ right after connecting, for networks without SASL.",
+  "nickserv-cmd": "Same, with the server's NICKSERV command. Use it if the network asks for /nickserv identify.",
+}
+
 /** Add or edit a network. onSaved, if set, runs after a successful save (e.g. to queue the pack that needed it). */
 export function NetworkForm({ s, network, onClose, onSaved, purpose, saveLabel }: {
   s: Dccd; network: Network | null; onClose: () => void; onSaved?: (n: Network) => void
@@ -113,17 +126,21 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose, saveLabel }
 }) {
   const [n, setN] = useState<Network>(blank)
   const [first, setFirst] = useState("")
-  const [forget, setForget] = useState({ SASLPass: false, NickServPass: false })
+  const [servers, setServers] = useState("")
+  const [commands, setCommands] = useState("")
+  const noForget = { SASLPass: false, NickServPass: false, ServerPass: false }
+  const [forget, setForget] = useState<Record<Secret, boolean>>(noForget)
   const del = useConfirm()
   const isNew = !!network && !s.networks.some(x => x.Name === network.Name)
 
   useEffect(() => {
     if (!network) return
     setN(network)
-    setForget({ SASLPass: false, NickServPass: false })
+    setForget(noForget)
     const lines = (l: Channel[] | null) => (l ?? []).map(c => `${c.Name} ${c.Key}`.trim()).join("\n")
-
     setFirst(lines(network.JoinFirst))
+    setServers((network.Servers ?? []).join("\n"))
+    setCommands((network.Commands ?? []).join("\n"))
   }, [network])
 
   const set = <K extends keyof Network>(k: K, v: Network[K]) => setN(prev => ({ ...prev, [k]: v }))
@@ -132,22 +149,26 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose, saveLabel }
     e.preventDefault()
     const parse = (s: string) => s.split("\n").map(l => l.trim().split(/\s+/)).filter(p => p[0])
       .map(([name, Key = ""]) => ({ Name: name.startsWith("#") ? name : `#${name}`, Key }))
+    const list = (s: string) => s.split("\n").map(l => l.trim()).filter(Boolean)
     const JoinFirst = parse(first)
     const Channels = (n.Channels ?? []).filter(c => !JoinFirst.some(f => f.Name.toLowerCase() === c.Name.toLowerCase())) // listed once, as join first
-    const body = { ...n, Channels, JoinFirst, ForgetSASLPass: forget.SASLPass && !n.SASLPass, ForgetNickServPass: forget.NickServPass && !n.NickServPass }
-    if (await act(saveNetwork(body),isNew ? `Added ${n.Name}, connecting` : `Saved ${n.Name}`)) { onSaved?.({ ...n, Channels }); onClose() }
+    const body = {
+      ...n, Channels, JoinFirst, Servers: list(servers), Commands: list(commands),
+      ForgetSASLPass: forget.SASLPass && !n.SASLPass, ForgetNickServPass: forget.NickServPass && !n.NickServPass, ForgetServerPass: forget.ServerPass && !n.ServerPass,
+    }
+    if (await act(saveNetwork(body), isNew ? `Added ${n.Name}, connecting` : `Saved ${n.Name}`)) { onSaved?.({ ...n, Channels }); onClose() }
   }
 
-  const text = (k: "Host" | "Nick" | "SASLUser" | "SASLPass" | "NickServPass", extra: React.ComponentProps<typeof Input> = {}) => (
+  const text = (k: "Host" | "Nick" | "SASLUser" | Secret, extra: React.ComponentProps<typeof Input> = {}) => (
     <Input id={`net-${k}`} value={n[k]} onChange={e => set(k, e.target.value)} autoCapitalize="off" spellCheck={false} {...extra} />
   )
   // Saved passwords stay on the server: the field starts empty, and empty keeps the saved one.
-  const secret = (k: "SASLPass" | "NickServPass") => {
-    const saved = n[k === "SASLPass" ? "HasSASLPass" : "HasNickServPass"] && !forget[k]
+  const secret = (k: Secret) => {
+    const has = n[`Has${k}`]
     return (
       <>
-        {text(k, { type: "password", autoComplete: "new-password", placeholder: saved ? "Saved" : "" })}
-        {n[k === "SASLPass" ? "HasSASLPass" : "HasNickServPass"] && !n[k] && (
+        {text(k, { type: "password", autoComplete: "new-password", placeholder: has && !forget[k] ? "Saved" : "" })}
+        {has && !n[k] && (
           <button type="button" className="text-xs text-muted-foreground underline underline-offset-2"
             onClick={() => setForget(f => ({ ...f, [k]: !f[k] }))}>
             {forget[k] ? "Removed when you save. Undo" : "Remove saved password"}
@@ -156,9 +177,6 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose, saveLabel }
       </>
     )
   }
-  const heading = (title: string, sub?: string) => (
-    <div><h3 className="text-sm font-medium">{title}</h3>{sub && <p className="text-xs text-muted-foreground">{sub}</p>}</div>
-  )
 
   return (
     <Sheet open={!!network} onOpenChange={o => !o && onClose()}>
@@ -166,7 +184,7 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose, saveLabel }
         <DrawerHeader>
           <DrawerTitle>{isNew ? "Add network" : `Edit ${network?.Name}`}</DrawerTitle>
           <DrawerDescription className="[overflow-wrap:anywhere]">
-            {purpose ?? (isNew ? "PackRate connects as soon as you add it, and stays connected."
+            {purpose ?? (isNew ? "PackRate connects as soon as you add it."
               : "Channel changes apply right away. Changing anything else reconnects.")}
           </DrawerDescription>
         </DrawerHeader>
@@ -192,6 +210,20 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose, saveLabel }
               </span>
               <Switch checked={n.TLS} onCheckedChange={v => setN(p => ({ ...p, TLS: v, Port: p.Port === (v ? 6667 : 6697) ? (v ? 6697 : 6667) : p.Port }))} />
             </label>
+            {n.TLS && (
+              <label className="flex items-center gap-3 rounded-lg border p-3">
+                <ShieldOff className="size-4 shrink-0" />
+                <span className="flex-1 text-sm">
+                  Accept invalid certificates
+                  <span className="block text-xs text-muted-foreground">Only for a server with a self-signed or expired certificate. Still encrypted, but anyone in between could pose as the server.</span>
+                </span>
+                <Switch checked={n.TLSInsecure} onCheckedChange={v => set("TLSInsecure", v)} />
+              </label>
+            )}
+            <Field id="net-servers" label="Other servers (optional)" help="More addresses of the same network, one per line, as host:port. When a server can't be reached, PackRate tries the next one.">
+              <Textarea id="net-servers" rows={2} className="font-mono text-[13px]" placeholder="irc.example.eu:6667"
+                value={servers} onChange={e => setServers(e.target.value)} autoCapitalize="off" spellCheck={false} />
+            </Field>
           </section>
 
           <section className="space-y-4">
@@ -201,18 +233,33 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose, saveLabel }
           </section>
 
           <section className="space-y-4">
-            {heading("Account (optional)", "Only if you registered your nick. Some bots only serve registered users. Fill in SASL or NickServ, not both.")}
-            <div className="grid grid-cols-2 gap-3">
-              <Field id="net-SASLUser" label="SASL account">{text("SASLUser", { autoComplete: "off" })}</Field>
-              <Field id="net-SASLPass" label="SASL password">{secret("SASLPass")}</Field>
-            </div>
-            <p className="-mt-2 text-xs text-muted-foreground">Logs in while connecting. Preferred when the network supports it.</p>
-            <Field id="net-NickServPass" label="NickServ password" help="Sent to NickServ right after connecting, for networks without SASL.">
-              {secret("NickServPass")}
+            <Field id="net-login" label="Login method" help={loginHelp[n.Login]}>
+              <Select value={n.Login || "none"} onValueChange={v => set("Login", v === "none" ? "" : v as Network["Login"])}>
+                <SelectTrigger id="net-login" className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">None</SelectItem>
+                  <SelectItem value="sasl">SASL (account + password)</SelectItem>
+                  <SelectItem value="pass">Server password (/PASS)</SelectItem>
+                  <SelectItem value="nickserv">NickServ (/MSG NickServ + password)</SelectItem>
+                  <SelectItem value="nickserv-cmd">NickServ (/NICKSERV + password)</SelectItem>
+                </SelectContent>
+              </Select>
             </Field>
+            {n.Login === "sasl" && (
+              <div className="grid grid-cols-2 gap-3">
+                <Field id="net-SASLUser" label="Account">{text("SASLUser", { autoComplete: "off" })}</Field>
+                <Field id="net-SASLPass" label="Password">{secret("SASLPass")}</Field>
+              </div>
+            )}
+            {n.Login === "pass" && <Field id="net-ServerPass" label="Server password">{secret("ServerPass")}</Field>}
+            {(n.Login === "nickserv" || n.Login === "nickserv-cmd") && <Field id="net-NickServPass" label="NickServ password">{secret("NickServPass")}</Field>}
           </section>
 
           <section className="space-y-4">
+            <Field id="net-commands" label="Connect commands (optional)" help="Sent on every connect, after logging in and before joining channels, one per line. Use it when a bot must invite you, e.g. msg Bot invite me password. PackRate joins a channel as soon as it's invited.">
+              <Textarea id="net-commands" rows={2} className="font-mono text-[13px]" placeholder="msg Bot invite me password"
+                value={commands} onChange={e => setCommands(e.target.value)} autoCapitalize="off" spellCheck={false} />
+            </Field>
             <Field id="net-first" label="Join first" help="Only if the network requires it: channels you must be in before any bot sends to you, such as a #news channel named in the network's rules. Joined before the bot channels; packs wait until you're in. Usually empty.">
               <Textarea id="net-first" rows={2} className="font-mono text-[13px]" placeholder="#news"
                 value={first} onChange={e => setFirst(e.target.value)} autoCapitalize="off" spellCheck={false} />

@@ -92,6 +92,13 @@ The first time a download turns done, a network whose packs are all done (a paus
 is left (`sleepIfIdle`). Startup connects networks with unfinished packs. Disconnect in the UI (`Disabled`) is different: it stays off. A console command on
 an idle network wakes it and asks to resend.
 
+## Network options
+HexChat parity where it matters: login method (`Login`: SASL PLAIN, server PASS, /msg NickServ, /NICKSERV; only the
+chosen method's password is kept), other servers tried in turn after a failed connect, accept invalid TLS certificates,
+and connect commands (HexChat syntax, slash optional), sent after login and before joins; the console only says how many
+ran, since they often hold a password. An INVITE to a configured channel joins it (bots that invite on request).
+Skipped: SASL EXTERNAL (client certificate), SCRAM (not in girc), Challenge Auth, second nick, real/user name, proxy.
+
 ## Reverse proxy
 `DCCD_BASE_PATH=/packrate` serves the app under a path. Requests may arrive with the prefix or already stripped by the proxy
 (`underBase`). index.html gets `<base href="/packrate/">` (CSP base-uri self); the page only uses URLs relative to it

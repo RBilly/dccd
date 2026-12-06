@@ -32,10 +32,15 @@ export interface Network {
   Host: string
   Port: number
   TLS: boolean
+  TLSInsecure: boolean // accept any certificate
+  Servers: string[] | null // other "host:port", tried in turn when one fails
   Nick: string
+  Login: "" | "sasl" | "pass" | "nickserv" | "nickserv-cmd"
   SASLUser: string
   SASLPass: string
+  ServerPass: string
   NickServPass: string
+  Commands: string[] | null // sent on every connect, before joining: "msg bot invite me"
   JoinFirst: Channel[] | null // required by the network before any bot sends
   Channels: Channel[] | null // where bots listen
   Disabled: boolean
@@ -45,6 +50,7 @@ export interface Network {
   Joined: string[] | null
   HasSASLPass: boolean // saved passwords never come back from the server, only whether one is set
   HasNickServPass: boolean
+  HasServerPass: boolean
 }
 
 /** From is "" for what we sent, "*" for server notices, else the sender's nick.

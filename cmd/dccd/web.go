@@ -148,7 +148,7 @@ func (a *app) routes(password, base string) http.Handler {
 	})
 	m.HandleFunc("POST /api/networks/{name}/command", func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Line string }
-		if json.NewDecoder(r.Body).Decode(&body) != nil || ircLine(body.Line) == "" {
+		if json.NewDecoder(r.Body).Decode(&body) != nil || irc.Line(body.Line) == "" {
 			http.Error(w, "empty command", http.StatusBadRequest)
 			return
 		}
@@ -158,7 +158,7 @@ func (a *app) routes(password, base string) http.Handler {
 			http.Error(w, name+" is connecting now; send it again in a moment", http.StatusConflict)
 			return
 		}
-		go a.send(name, ircLine(body.Line))
+		go a.send(name, irc.Line(body.Line))
 	})
 
 	g := newGuard(password, base)
@@ -192,15 +192,15 @@ type networkView struct {
 	CurrentNick string   // may differ from Nick after a collision
 	Joined      []string // channels we are in right now
 	// Saved IRC passwords never go back to the browser; it only learns whether one is set.
-	HasSASLPass, HasNickServPass bool
+	HasSASLPass, HasNickServPass, HasServerPass bool
 }
 
 func (a *app) getState(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	nets := make([]networkView, len(a.networks))
 	for i, n := range a.networks {
-		nets[i] = networkView{Network: n, HasSASLPass: n.SASLPass != "", HasNickServPass: n.NickServPass != ""}
-		nets[i].SASLPass, nets[i].NickServPass = "", ""
+		nets[i] = networkView{Network: n, HasSASLPass: n.SASLPass != "", HasNickServPass: n.NickServPass != "", HasServerPass: n.ServerPass != ""}
+		nets[i].SASLPass, nets[i].NickServPass, nets[i].ServerPass = "", "", ""
 		c := a.irc.Client(n.Name)
 		nets[i].Idle = c == nil && !n.Disabled
 		if c != nil && c.IsConnected() {
@@ -301,7 +301,7 @@ func (a *app) putNetwork(w http.ResponseWriter, r *http.Request) {
 	// Passwords left empty keep the saved ones (the browser never sees them); Forget* clears them.
 	var body struct {
 		irc.Network
-		ForgetSASLPass, ForgetNickServPass bool
+		ForgetSASLPass, ForgetNickServPass, ForgetServerPass bool
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -319,6 +319,12 @@ func (a *app) putNetwork(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "name (no spaces or slashes), host, nick and a valid port are required", http.StatusBadRequest)
 		return
 	}
+	switch n.Login {
+	case "", irc.LoginSASL, irc.LoginPass, irc.LoginNickServ, irc.LoginNickServCmd:
+	default:
+		http.Error(w, "unknown login method", http.StatusBadRequest)
+		return
+	}
 	a.mu.Lock()
 	var old *irc.Network
 	if i := slices.IndexFunc(a.networks, func(x irc.Network) bool { return x.Name == n.Name }); i >= 0 {
@@ -330,8 +336,13 @@ func (a *app) putNetwork(w http.ResponseWriter, r *http.Request) {
 		if n.NickServPass == "" && !body.ForgetNickServPass {
 			n.NickServPass = prev.NickServPass
 		}
+		if n.ServerPass == "" && !body.ForgetServerPass {
+			n.ServerPass = prev.ServerPass
+		}
+		onlyLoginSecrets(&n)
 		a.networks[i] = n
 	} else {
+		onlyLoginSecrets(&n)
 		a.networks = append(a.networks, n)
 	}
 	a.mu.Unlock()
@@ -348,6 +359,19 @@ func (a *app) putNetwork(w http.ResponseWriter, r *http.Request) {
 }
 
 // sameServer reports whether a and b differ at most in channels.
+// onlyLoginSecrets forgets the passwords of login methods n doesn't use.
+func onlyLoginSecrets(n *irc.Network) {
+	if n.Login != irc.LoginSASL {
+		n.SASLUser, n.SASLPass = "", ""
+	}
+	if n.Login != irc.LoginPass {
+		n.ServerPass = ""
+	}
+	if n.Login != irc.LoginNickServ && n.Login != irc.LoginNickServCmd {
+		n.NickServPass = ""
+	}
+}
+
 func sameServer(a, b irc.Network) bool {
 	a.Channels, b.Channels, a.JoinFirst, b.JoinFirst = nil, nil, nil, nil
 	return reflect.DeepEqual(a, b)
