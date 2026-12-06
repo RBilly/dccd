@@ -37,7 +37,7 @@ export function DownloadsScreen({ s, logout }: { s: Dccd; logout: () => void }) 
   const history = useHistory(total)
   const detail = open == null ? undefined : all.find(d => d.ID === open)
   const hasDone = all.some(d => d.State === "done")
-  const offline = new Set(s.networks.filter(n => !n.Connected).map(n => n.Name))
+  const offline = new Set(s.networks.filter(n => !n.Connected && !n.Idle).map(n => n.Name))
 
   return (
     <div className={cn("lg:grid lg:items-start", desktop && detail && "lg:grid-cols-[minmax(0,1fr)_26rem]")}>

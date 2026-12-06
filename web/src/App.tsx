@@ -47,6 +47,10 @@ export default function App() {
   // Browsers that already allow notifications get pushes (renewing the subscription if the server lost it).
   useEffect(() => { if (s.authed) enablePush().catch(() => {}) }, [s.authed])
 
+  // Running downloads on the installed app's icon (where the platform supports badges).
+  const running = s.downloads.filter(d => d.State === "transferring").length
+  useEffect(() => { navigator.setAppBadge?.(running).catch(() => {}) }, [running])
+
   // Clicked irc:// links arrive as /open?url=... (set up in Settings); after login if needed.
   useEffect(() => {
     if (!s.authed || location.pathname !== new URL(url("/open")).pathname) return
@@ -62,7 +66,7 @@ export default function App() {
   const tabs = [
     { id: "downloads", label: "Downloads", icon: DownloadIcon },
     { id: "search", label: "Search", icon: SearchIcon },
-    { id: "networks", label: "Networks", icon: Server, dot: s.networks.some(n => !n.Disabled && !n.Connected) },
+    { id: "networks", label: "Networks", icon: Server, dot: s.networks.some(n => !n.Disabled && !n.Idle && !n.Connected) },
     { id: "settings", label: "Settings", icon: SettingsIcon },
   ] as const
   const logout = () => act(api("POST", "/logout")).then(() => s.setAuthed(false))
@@ -75,8 +79,8 @@ export default function App() {
       <main className="min-w-0 flex-1 pb-20 lg:pb-0">
         {screen === "downloads" && <DownloadsScreen s={s} logout={logout} />}
         {screen === "networks" && <NetworksScreen s={s}
-          openConsole={(network, channel) => setConsoleAt({ network, channel })} />}
-        {screen === "settings" && <SettingsScreen s={s} onLink={openLink} />}
+          openConsole={(network, channel) => setConsoleAt({ network, channel })} onLink={openLink} />}
+        {screen === "settings" && <SettingsScreen s={s} />}
         {screen === "search" && <SearchScreen s={s} />}
       </main>
 
@@ -89,6 +93,7 @@ export default function App() {
                 screen === t.id ? "font-medium text-foreground" : "text-muted-foreground")}>
               <span className="relative">
                 <t.icon className="size-5" />
+                {t.id === "downloads" && running > 0 && <span aria-label={`${running} running`} className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[10px] font-semibold text-white tabular-nums ring-2 ring-background">{running}</span>}
                 {"dot" in t && t.dot && <span className="absolute -top-0.5 -right-1 size-2 rounded-full bg-destructive ring-2 ring-background" />}
               </span>
               {t.label}
@@ -138,9 +143,9 @@ function Sidebar({ s, tabs, screen, setScreen, logout, openConsole }: {
         {s.networks.map(n => (
           <button key={n.Name} onClick={() => openConsole(n.Name)} title={`Open ${n.Name} in the console`}
             className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-muted-foreground hover:bg-background/60 hover:text-foreground">
-            <span className={cn("size-2 rounded-full", n.Disabled ? "bg-muted-foreground/40" : n.Connected ? "bg-emerald-500" : "bg-destructive")} />
+            <span className={cn("size-2 rounded-full", n.Disabled || n.Idle ? "bg-muted-foreground/40" : n.Connected ? "bg-emerald-500" : "bg-destructive")} />
             <span className="truncate">{n.Name}</span>
-            <span className="ml-auto text-xs">{n.Disabled ? "off" : n.Connected ? "" : "connecting"}</span>
+            <span className="ml-auto text-xs">{n.Disabled || n.Idle ? "off" : n.Connected ? "" : "connecting"}</span>
           </button>
         ))}
       </div>

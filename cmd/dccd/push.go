@@ -47,8 +47,15 @@ func loadVAPID(dataDir string) (vapid, error) {
 // pushDone tells every subscribed browser that d finished. Browsers that
 // unsubscribed (404/410 from the push service) are forgotten.
 func (a *app) pushDone(d queue.Download) {
-	payload, _ := json.Marshal(map[string]string{
+	running := 0 // for the app icon's badge
+	for _, o := range a.q.List() {
+		if o.State == queue.Transferring {
+			running++
+		}
+	}
+	payload, _ := json.Marshal(map[string]any{
 		"title": "Download finished", "body": cmp.Or(d.File, fmt.Sprintf("Pack #%d", d.Pack)), "tag": fmt.Sprint("download-", d.ID), "icon": d.Poster,
+		"running": running,
 	})
 	a.mu.Lock()
 	subs := slices.Clone(a.subs)

@@ -40,6 +40,7 @@ export interface Network {
   Channels: Channel[] | null // where bots listen
   Disabled: boolean
   Connected: boolean
+  Idle: boolean // enabled, but left while nothing downloads; reconnects for the next pack
   CurrentNick: string
   Joined: string[] | null
   HasSASLPass: boolean // saved passwords never come back from the server, only whether one is set

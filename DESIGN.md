@@ -83,6 +83,14 @@ whose tab is frozen or closed. Needs HTTPS (or localhost). Pushes go through the
 ## Installable app
 `manifest.webmanifest` + PNG icons (192, 512, maskable 512, 180 for iOS, 96 monochrome badge for the status bar),
 rendered from favicon.svg. Chrome on Android offers Install on HTTPS.
+App icon badge: the page calls `navigator.setAppBadge(running)`, each push carries `running` for the worker. Shown by
+installed apps on desktop Chrome/Edge and iOS 16.4+; Android launchers only show a dot for pending notifications.
+
+## Idle networks
+Networks connect on demand: the queue's `Online` check wakes a network that isn't running.
+The first time a download turns done, a network whose packs are all done (a paused or failed one keeps it connected)
+is left (`sleepIfIdle`). Startup connects networks with unfinished packs. Disconnect in the UI (`Disabled`) is different: it stays off. A console command on
+an idle network wakes it and asks to resend.
 
 ## Reverse proxy
 `DCCD_BASE_PATH=/packrate` serves the app under a path. Requests may arrive with the prefix or already stripped by the proxy

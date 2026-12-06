@@ -108,7 +108,7 @@ export function AddPacks({ s, open, onOpenChange, initialNetwork, initialChannel
                   <SelectContent>
                     {s.networks.map(n => (
                       <SelectItem key={n.Name} value={n.Name}>
-                        <span className={cn("size-2 rounded-full", n.Connected ? "bg-emerald-500" : "bg-destructive")} />{n.Name}
+                        <span className={cn("size-2 rounded-full", n.Connected ? "bg-emerald-500" : n.Idle ? "bg-muted-foreground/50" : "bg-destructive")} />{n.Name}
                       </SelectItem>
                     ))}
                   </SelectContent>

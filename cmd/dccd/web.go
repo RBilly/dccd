@@ -152,7 +152,13 @@ func (a *app) routes(password, base string) http.Handler {
 			http.Error(w, "empty command", http.StatusBadRequest)
 			return
 		}
-		go a.send(r.PathValue("name"), ircLine(body.Line))
+		name := r.PathValue("name")
+		if a.irc.Client(name) == nil {
+			a.wake(name)
+			http.Error(w, name+" is connecting now; send it again in a moment", http.StatusConflict)
+			return
+		}
+		go a.send(name, ircLine(body.Line))
 	})
 
 	g := newGuard(password, base)
@@ -182,6 +188,7 @@ func sameOrigin(next http.Handler) http.Handler {
 type networkView struct {
 	irc.Network
 	Connected   bool
+	Idle        bool     // enabled but left: nothing to download; reconnects for the next pack
 	CurrentNick string   // may differ from Nick after a collision
 	Joined      []string // channels we are in right now
 	// Saved IRC passwords never go back to the browser; it only learns whether one is set.
@@ -194,7 +201,9 @@ func (a *app) getState(w http.ResponseWriter, r *http.Request) {
 	for i, n := range a.networks {
 		nets[i] = networkView{Network: n, HasSASLPass: n.SASLPass != "", HasNickServPass: n.NickServPass != ""}
 		nets[i].SASLPass, nets[i].NickServPass = "", ""
-		if c := a.irc.Client(n.Name); c != nil && c.IsConnected() {
+		c := a.irc.Client(n.Name)
+		nets[i].Idle = c == nil && !n.Disabled
+		if c != nil && c.IsConnected() {
 			nets[i].Connected, nets[i].CurrentNick, nets[i].Joined = true, c.GetNick(), c.ChannelList()
 		}
 	}

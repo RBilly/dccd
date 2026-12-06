@@ -13,6 +13,7 @@ import (
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 
+	"dccd/irc"
 	"dccd/queue"
 )
 
@@ -60,4 +61,33 @@ func TestPushDone(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Error("subscription the push service called gone was kept")
+}
+
+// A network whose packs are all done is left; a pack for it reconnects it.
+func TestIdleNetwork(t *testing.T) {
+	dir := t.TempDir()
+	a, err := newApp(filepath.Join(dir, "data"), filepath.Join(dir, "dl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.networks = []irc.Network{{Name: "n", Host: "127.0.0.1", Port: 1, Nick: "x"}}
+	a.wake("n")
+	if a.irc.Client("n") == nil {
+		t.Fatal("wake didn't connect")
+	}
+	a.q.Restore([]queue.Download{{ID: 1, Network: "n", State: queue.Cancelled}, {ID: 2, Network: "n", State: queue.Done}})
+	a.sleepIfIdle("n")
+	if a.irc.Client("n") == nil {
+		t.Fatal("left with a paused pack")
+	}
+	a.q.Remove(1)
+	a.sleepIfIdle("n")
+	if a.irc.Client("n") != nil {
+		t.Fatal("still connected with nothing to download")
+	}
+	a.networks[0].Disabled = true
+	a.wake("n")
+	if a.irc.Client("n") != nil {
+		t.Fatal("woke a network the user disconnected")
+	}
 }

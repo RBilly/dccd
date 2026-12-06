@@ -138,15 +138,15 @@ func main() {
 // newApp loads dataDir/state.json and starts the queue and IRC networks.
 // Files are downloaded into dlDir (DCCD_DOWNLOADS).
 func newApp(dataDir, dlDir string) (*app, error) {
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		return nil, err
+	if err := writable(dataDir); err != nil {
+		return nil, fmt.Errorf("data folder %s: %w (it must be writable by the user PackRate runs as)", dataDir, err)
 	}
 	dlDir, err := filepath.Abs(dlDir)
 	if err == nil {
 		err = writable(dlDir)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("download folder %s: %w", dlDir, err)
+		return nil, fmt.Errorf("download folder %s: %w (it must be writable by the user PackRate runs as)", dlDir, err)
 	}
 	a := &app{path: filepath.Join(dataDir, "state.json"), logs: map[string][]logEntry{}}
 	st, err := load(a.path)
@@ -158,9 +158,14 @@ func newApp(dataDir, dlDir string) (*app, error) {
 		return nil, fmt.Errorf("push keys: %w", err)
 	}
 	a.q = &queue.Queue{
-		Dir:    dlDir,
-		Send:   a.send,
-		Online: func(network string) bool { return a.irc.Ready(network, joinGrace) },
+		Dir:  dlDir,
+		Send: a.send,
+		Online: func(network string) bool {
+			if a.irc.Client(network) == nil {
+				go a.wake(network) // idle since its last download: a pack wants it again
+			}
+			return a.irc.Ready(network, joinGrace)
+		},
 		OnChange: func(d queue.Download) {
 			a.dirty.Store(true)
 			a.hub.publish("download", d)
@@ -168,6 +173,7 @@ func newApp(dataDir, dlDir string) (*app, error) {
 			if d.State == queue.Done {
 				if _, seen := a.pushed.LoadOrStore(d.ID, true); !seen {
 					go a.pushDone(d) // not here: the queue is locked
+					go a.sleepIfIdle(d.Network)
 				}
 			}
 		},
@@ -181,12 +187,41 @@ func newApp(dataDir, dlDir string) (*app, error) {
 		}
 		a.findPoster(d)
 	}
-	for _, n := range a.networks {
-		if !n.Disabled {
-			a.irc.Start(n)
+	// Connect where packs aren't all done (paused and failed ones too); others wait for a pack (Online).
+	for _, d := range a.q.List() {
+		if d.State != queue.Done {
+			a.wake(d.Network)
 		}
 	}
 	return a, nil
+}
+
+// sleepIfIdle leaves a network once every pack on it is done (paused and
+// failed ones keep it connected). Online wakes it for the next pack.
+func (a *app) sleepIfIdle(network string) {
+	for _, d := range a.q.List() {
+		if d.Network == network && d.State != queue.Done {
+			return
+		}
+	}
+	if a.irc.Client(network) == nil {
+		return
+	}
+	a.irc.Stop(network)
+	a.addLog(network, logEntry{From: "*", Text: "Nothing left to download: disconnected. PackRate reconnects for the next pack."})
+	a.hub.publish("network", network)
+}
+
+// wake reconnects an idle network (not one the user disconnected).
+func (a *app) wake(network string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	i := slices.IndexFunc(a.networks, func(n irc.Network) bool { return n.Name == network })
+	if i < 0 || a.networks[i].Disabled || a.irc.Client(network) != nil {
+		return
+	}
+	a.irc.Start(a.networks[i])
+	go a.hub.publish("network", network)
 }
 
 func env(key, def string) string {

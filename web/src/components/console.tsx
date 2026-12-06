@@ -94,7 +94,7 @@ function ConsoleView({ s, at, onClose, inDrawer = false }: { s: Dccd; at: Consol
         <Terminal className="size-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <Title className="font-semibold">{net.Name}</Title>
-          <Desc className="text-xs text-muted-foreground">{net.Connected ? `Connected as ${net.CurrentNick}` : net.Disabled ? "Disconnected" : "Connecting…"}</Desc>
+          <Desc className="text-xs text-muted-foreground">{net.Connected ? `Connected as ${net.CurrentNick}` : net.Disabled || net.Idle ? "Disconnected" : "Connecting…"}</Desc>
         </div>
         <Button variant="ghost" size="icon-sm" aria-label="Close console" title="Close (Esc)" onClick={onClose}><X /></Button>
       </header>

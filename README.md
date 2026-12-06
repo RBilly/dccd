@@ -6,9 +6,10 @@ It stays connected to your IRC networks and downloads packs in the background, s
 - Search packs across networks (via xdcc.eu) and get them in one tap
 - Queue packs by bot and pack number, or paste `/msg Bot xdcc send #12` lines
 - Waits its turn when a bot's slots are full, retries on failure, resumes partial files
+- Connects to a network only while it has unfinished packs, and leaves once they are all done
 - Shows a poster for movies and series while they download
 - Notifies you when a download finishes, also with the page closed (on HTTPS)
-- Installs as an app on Android and desktop (on HTTPS)
+- Installs as an app on Android, iPhone and desktop (on HTTPS), with running downloads on the app icon where supported
 - One small Docker image (about 13 MB), one password
 
 The project is called `dccd` in code, the Docker image and settings; PackRate is the name you see in the app.

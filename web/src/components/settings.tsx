@@ -6,7 +6,6 @@ import { Input } from "@/components/ui/input"
 import { api, type Dccd, type Settings } from "@/lib/api"
 import { act, Field, ScreenHeader } from "./common"
 import { IrcLinks } from "./networks"
-import type { IrcLink } from "@/lib/format"
 
 type Num = keyof Settings
 
@@ -41,7 +40,7 @@ function Notifications() {
   )
 }
 
-export function SettingsScreen({ s, onLink }: { s: Dccd; onLink: (l: IrcLink) => void }) {
+export function SettingsScreen({ s }: { s: Dccd }) {
   const [v, setV] = useState<Settings>(s.settings)
   useEffect(() => setV(s.settings), [s.settings])
   const changed = JSON.stringify(v) !== JSON.stringify(s.settings)
@@ -68,7 +67,7 @@ export function SettingsScreen({ s, onLink }: { s: Dccd; onLink: (l: IrcLink) =>
         </section>
 
         <Notifications />
-        <IrcLinks onLink={onLink} />
+        <IrcLinks />
 
         <form onSubmit={submit} className="space-y-8">
           <section className="space-y-4">

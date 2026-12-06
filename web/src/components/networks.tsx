@@ -14,7 +14,7 @@ import { act, Field, ScreenHeader, useConfirm } from "./common"
 
 const blank: Network = {
   Name: "", Host: "", Port: 6697, TLS: true, Nick: "", SASLUser: "", SASLPass: "", NickServPass: "",
-  JoinFirst: [], Channels: [], Disabled: false, Connected: false, CurrentNick: "", Joined: null, HasSASLPass: false, HasNickServPass: false,
+  JoinFirst: [], Channels: [], Disabled: false, Connected: false, Idle: false, CurrentNick: "", Joined: null, HasSASLPass: false, HasNickServPass: false,
 }
 
 /** A new network for a server you found (irc:// link, search result): name guessed, your usual nick filled in. */
@@ -28,23 +28,25 @@ export function prefilled(s: Dccd, link: IrcLink): Network {
 
 // Empty password fields keep the saved ones; Forget* clears them.
 export const saveNetwork = (n: Network & { ForgetSASLPass?: boolean; ForgetNickServPass?: boolean }) => {
-  const { Name, Connected: _c, CurrentNick: _n, Joined: _j, HasSASLPass: _hs, HasNickServPass: _hn, ...body } = n
+  const { Name, Connected: _c, Idle: _i, CurrentNick: _n, Joined: _j, HasSASLPass: _hs, HasNickServPass: _hn, ...body } = n
   return api("PUT", `/api/networks/${encodeURIComponent(Name)}`, body)
 }
 
-export function NetworksScreen({ s, openConsole }: { s: Dccd; openConsole: (network: string, channel?: string) => void }) {
+export function NetworksScreen({ s, openConsole, onLink }: { s: Dccd; openConsole: (network: string, channel?: string) => void; onLink: (l: IrcLink) => void }) {
   const [editing, setEditing] = useState<Network | null>(null)
 
   return (
     <>
       <ScreenHeader title="Networks">
-        <Button onClick={() => setEditing(blank)}><Plus />Add network</Button>
+        <Button className="hidden lg:inline-flex" onClick={() => setEditing(blank)}><Plus />Add network</Button>
       </ScreenHeader>
 
-      <div className="grid gap-3 px-4 lg:grid-cols-2 lg:px-6">
+      <div className="px-4 pb-4 lg:px-6"><PasteLink onLink={onLink} /></div>
+
+      <div className="grid gap-3 px-4 pb-20 lg:grid-cols-2 lg:px-6 lg:pb-6">
         {s.networks.map(n => {
-          const status = n.Disabled ? "Disconnected, stays off until you connect" : n.Connected ? `Connected as ${n.CurrentNick}` : "Connecting…"
-          const tone = n.Disabled ? "bg-muted-foreground" : n.Connected ? "bg-emerald-500" : "bg-destructive"
+          const status = n.Disabled ? "Disconnected, stays off until you connect" : n.Connected ? `Connected as ${n.CurrentNick}` : n.Idle ? "Disconnected" : "Connecting…"
+          const tone = n.Disabled || n.Idle ? "bg-muted-foreground" : n.Connected ? "bg-emerald-500" : "bg-destructive"
           return (
             <div key={n.Name} className="rounded-xl border p-4">
               <div className="flex items-center gap-3">
@@ -74,7 +76,7 @@ export function NetworksScreen({ s, openConsole }: { s: Dccd; openConsole: (netw
               <div className="mt-3 flex gap-2 border-t pt-3">
                 <Button variant="outline" size="sm" onClick={() => setEditing(n)}><Pencil />Edit</Button>
                 <Button variant="outline" size="sm" onClick={() => openConsole(n.Name)}><Terminal />Console</Button>
-                {n.Disabled
+                {n.Disabled || n.Idle
                   ? <Button size="sm" className="ml-auto" onClick={() => act(saveNetwork({ ...n, Disabled: false }), `Connecting to ${n.Name}`)}><Plug />Connect</Button>
                   : <Button variant="ghost" size="sm" className="ml-auto text-muted-foreground" title="Leave the network; downloads from it wait until you connect again"
                       onClick={() => act(saveNetwork({ ...n, Disabled: true }), `Disconnected from ${n.Name}`)}><Unplug />Disconnect</Button>}
@@ -92,6 +94,11 @@ export function NetworksScreen({ s, openConsole }: { s: Dccd; openConsole: (netw
         )}
 
       </div>
+
+      <Button size="lg" className="fixed right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 h-12 rounded-full px-5 shadow-lg md:right-[max(1rem,calc(50vw-21rem))] lg:hidden"
+        onClick={() => setEditing(blank)}>
+        <Plus />Add network
+      </Button>
 
       <NetworkForm s={s} network={editing} onClose={() => setEditing(null)} />
     </>
@@ -228,9 +235,8 @@ export function NetworkForm({ s, network, onClose, onSaved, purpose, saveLabel }
 
 const REGISTERED = "packrate-irc-links" // localStorage: browsers can't tell a page whether it is the handler
 
-/** Settings section: make irc:// links clicked on other sites (xdcc.eu...) open in PackRate, or paste one. */
-export function IrcLinks({ onLink }: { onLink: (l: IrcLink) => void }) {
-  const [paste, setPaste] = useState("")
+/** Settings section: make irc:// links clicked on other sites (xdcc.eu...) open in PackRate. */
+export function IrcLinks() {
   const [done, setDone] = useState(() => localStorage.getItem(REGISTERED) === "1")
   const supported = "registerProtocolHandler" in navigator
   const secure = window.isSecureContext
@@ -250,14 +256,6 @@ export function IrcLinks({ onLink }: { onLink: (l: IrcLink) => void }) {
       toast.error(`Your browser refused: ${e instanceof Error ? e.message : e}`)
     }
   }
-  function open(e: React.FormEvent) {
-    e.preventDefault()
-    const l = parseIrcUrl(paste)
-    if (!l) { toast.error("That isn't an irc:// link"); return }
-    setPaste("")
-    onLink(l)
-  }
-
   return (
     <section className="space-y-2">
       <h2 className="font-medium">irc:// links</h2>
@@ -280,14 +278,31 @@ export function IrcLinks({ onLink }: { onLink: (l: IrcLink) => void }) {
           </ul>
         </div>
       )}
-      {secure && !supported && <p className="text-xs text-muted-foreground">This browser can't open links in web apps (phones can't; desktop Chrome, Edge and Firefox can). Paste them below instead.</p>}
-
-      <form onSubmit={open} className="flex gap-2">
-        <Input value={paste} onChange={e => setPaste(e.target.value)} placeholder="Or paste an irc:// link" aria-label="irc:// link"
-          autoCapitalize="off" spellCheck={false} className="font-mono text-[13px]" />
-        <Button type="submit" variant="secondary" disabled={!paste.trim()}>Open</Button>
-      </form>
+      {secure && !supported && <p className="text-xs text-muted-foreground">This browser can't open links in web apps (phones can't; desktop Chrome, Edge and Firefox can). Paste them at the top of Networks instead.</p>}
+      {(supported && secure) && <p className="text-xs text-muted-foreground">You can also paste a link at the top of Networks.</p>}
     </section>
+  )
+}
+
+/** Networks screen: paste an irc:// link copied from a pack list site. */
+function PasteLink({ onLink }: { onLink: (l: IrcLink) => void }) {
+  const [paste, setPaste] = useState("")
+  function open(e: React.FormEvent) {
+    e.preventDefault()
+    const l = parseIrcUrl(paste)
+    if (!l) { toast.error("That isn't an irc:// link"); return }
+    setPaste("")
+    onLink(l)
+  }
+  return (
+    <form onSubmit={open} className="space-y-1.5">
+      <div className="flex gap-2">
+        <Input value={paste} onChange={e => setPaste(e.target.value)} placeholder="Paste an irc:// link" aria-label="irc:// link"
+          autoCapitalize="off" spellCheck={false} className="font-mono text-[13px]" />
+        <Button type="submit" variant="secondary" disabled={!paste.trim()}><Link />Open</Button>
+      </div>
+      <p className="text-xs text-muted-foreground">From a site like xdcc.eu: PackRate joins the channel (adding the network if it's new) and opens Add packs.</p>
+    </form>
   )
 }
 
