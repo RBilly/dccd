@@ -18,10 +18,10 @@ The project is called `dccd` in code, the Docker image and settings; PackRate is
 You need Docker with the Compose plugin (Synology Container Manager, Unraid, TrueNAS and Portainer all work).
 
 1. Make a folder for PackRate and put [`compose.yml`](compose.yml) in it.
-2. Next to it, create a file named `.env` with a long random password:
+2. Next to it, create a file named `.env` with a (long) random password:
 
    ```sh
-   echo "DCCD_PASSWORD=$(openssl rand -base64 24)" > .env
+   echo "DCCD_PASSWORD=$(openssl rand -base64 12)" > .env
    ```
 
    To keep downloads somewhere other than `./downloads`, add a line such as `DOWNLOADS=/volume1/media/xdcc`.
