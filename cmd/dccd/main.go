@@ -183,6 +183,9 @@ func newApp(dataDir, dlDir string) (*app, error) {
 					go a.sleepIfIdle(d.Network)
 				}
 			}
+			if d.State == queue.Removed { // maybe the last pack needing its network; the delay lets XDCC CANCEL out first
+				time.AfterFunc(5*time.Second, func() { a.sleepIfIdle(d.Network) })
+			}
 		},
 	}
 	a.settings.apply(a.q)
@@ -203,8 +206,8 @@ func newApp(dataDir, dlDir string) (*app, error) {
 	return a, nil
 }
 
-// sleepIfIdle leaves a network once every pack on it is done (paused and
-// failed ones keep it connected). Online wakes it for the next pack.
+// sleepIfIdle leaves a network once every pack on it is done or removed
+// (paused and failed ones keep it connected). Online wakes it for the next pack.
 func (a *app) sleepIfIdle(network string) {
 	for _, d := range a.q.List() {
 		if d.Network == network && d.State != queue.Done {
@@ -215,6 +218,7 @@ func (a *app) sleepIfIdle(network string) {
 		return
 	}
 	a.irc.Stop(network)
+	a.forgetLogs(network)
 	a.addLog(network, logEntry{From: "*", Text: "Nothing left to download: disconnected. PackRate reconnects for the next pack."})
 	a.hub.publish("network", network)
 }
@@ -368,6 +372,18 @@ func (a *app) addLog(network string, e logEntry) {
 	a.logs[key] = l[max(0, len(l)-logLines):]
 	a.mu.Unlock()
 	a.hub.publish("log", map[string]any{"Key": key, "Entry": e})
+}
+
+// forgetLogs drops a network's console history (server and channels):
+// it isn't kept once the network is disconnected on purpose.
+func (a *app) forgetLogs(network string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for k := range a.logs {
+		if k == network || strings.HasPrefix(k, network+" ") {
+			delete(a.logs, k)
+		}
+	}
 }
 
 func (a *app) onIRC(network string, e girc.Event) {

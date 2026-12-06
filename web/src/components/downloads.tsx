@@ -344,11 +344,11 @@ function Detail({ d, s, onClose, inDrawer = false }: { d: Download; s: Dccd; onC
           <div className="space-y-2">
             {msgs.map((m, i) => m.From === "" ? (
               <div key={i} className="flex justify-end">
-                <div className="max-w-[80%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-foreground break-words">{readable(m.Text)}</div>
+                <div className="max-w-[80%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-sm text-primary-foreground wrap-anywhere">{readable(m.Text)}</div>
               </div>
             ) : (
               <div key={i} className="flex">
-                <div className="max-w-[85%] rounded-2xl rounded-bl-sm bg-muted px-3 py-2 text-sm break-words">{readable(m.Text)}</div>
+                <div className="max-w-[85%] rounded-2xl rounded-bl-sm bg-muted px-3 py-2 text-sm wrap-anywhere">{readable(m.Text)}</div>
               </div>
             ))}
           </div>

@@ -51,7 +51,7 @@ function ConsoleView({ s, at, onClose, inDrawer = false }: { s: Dccd; at: Consol
   const net = s.networks.find(n => n.Name === at.network)
   const [target, setTarget] = useState<Target>(at.channel ? { kind: "channel", name: at.channel } : { kind: "server" })
   const [line, setLine] = useState("")
-  const end = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLDivElement>(null)
 
   const serverLog = net ? s.logs[net.Name] ?? [] : []
   // Channels we're in, plus configured ones not joined (yet).
@@ -69,7 +69,8 @@ function ConsoleView({ s, at, onClose, inDrawer = false }: { s: Dccd; at: Consol
     : target.kind === "channel" ? (net ? s.logs[`${net.Name} ${target.name.toLowerCase()}`] ?? [] : [])
     : serverLog.filter(e => eq(e.From, target.name) || (e.From === "" && eq(e.To, target.name)))
 
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }) }, [entries.length, net?.Name, target])
+  // Not scrollIntoView: that also scrolls the dialog itself, pushing the header and target list out.
+  useEffect(() => { const l = list.current; if (l) l.scrollTop = l.scrollHeight }, [entries.length, net?.Name, target])
 
   async function send(e: React.FormEvent) {
     e.preventDefault()
@@ -116,8 +117,8 @@ function ConsoleView({ s, at, onClose, inDrawer = false }: { s: Dccd; at: Consol
           })}
         </nav>
 
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex-1 space-y-2 overflow-y-auto px-4 pb-4 text-sm lg:px-5 lg:pt-4">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div ref={list} className="flex-1 space-y-2 overflow-y-auto px-4 pb-4 text-sm lg:px-5 lg:pt-4">
             {!entries.length && (
               <div className="flex flex-col items-center gap-2 py-16 text-center text-muted-foreground">
                 <Terminal className="size-6" />
@@ -129,7 +130,7 @@ function ConsoleView({ s, at, onClose, inDrawer = false }: { s: Dccd; at: Consol
             {entries.map((e, i) => (
               <div key={i} className="flex gap-3">
                 <span className="w-10 shrink-0 pt-0.5 text-xs text-muted-foreground tabular-nums">{time(e.Time)}</span>
-                <div className="min-w-0 flex-1 break-words">
+                <div className="min-w-0 flex-1 wrap-anywhere">
                   {e.From === "*" ? (
                     <span className="text-muted-foreground">{readable(e.Text)}</span>
                   ) : e.From === "" ? (
@@ -143,7 +144,6 @@ function ConsoleView({ s, at, onClose, inDrawer = false }: { s: Dccd; at: Consol
                 </div>
               </div>
             ))}
-            <div ref={end} />
           </div>
 
           <form onSubmit={send} className="flex gap-2 border-t bg-background p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:px-5">

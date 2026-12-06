@@ -136,13 +136,9 @@ func (a *app) routes(password, base string) http.Handler {
 		name := r.PathValue("name")
 		a.mu.Lock()
 		a.networks = slices.DeleteFunc(a.networks, func(n irc.Network) bool { return n.Name == name })
-		for k := range a.logs {
-			if k == name || strings.HasPrefix(k, name+" ") {
-				delete(a.logs, k)
-			}
-		}
 		a.mu.Unlock()
 		a.irc.Stop(name)
+		a.forgetLogs(name)
 		a.dirty.Store(true)
 		a.hub.publish("network", name)
 	})
@@ -358,6 +354,7 @@ func (a *app) putNetwork(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case n.Disabled:
 		a.irc.Stop(n.Name)
+		a.forgetLogs(n.Name)
 	case old != nil && !old.Disabled && sameServer(*old, n) && a.irc.SetChannels(n.Name, n.JoinFirst, n.Channels):
 		// only the channel list changed: joined/parted live, bot queues survive
 	default:

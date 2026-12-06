@@ -84,6 +84,7 @@
 }
 
 .dark {
+    color-scheme: dark;
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.205 0 0);
@@ -128,6 +129,9 @@
     cursor: pointer;
     }
   html {
+    /* thin, theme-colored scrollbars everywhere (native ones ignore the dark theme) */
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklch, var(--muted-foreground) 45%, transparent) transparent;
     @apply font-sans;
     }
 }

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 import { toast } from "sonner"
 import { Download as DownloadIcon, LogOut, Search as SearchIcon, Server, Settings as SettingsIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -20,26 +21,63 @@ const SCREENS = ["downloads", "search", "networks", "settings"] as const // bott
 type Screen = typeof SCREENS[number]
 
 /** Phone: a sideways swipe on a screen moves to the next or previous one, in bottom bar order.
+ *  The screen follows the finger, then slides out while the next one slides in (or snaps back).
  *  Native listeners on purpose: swipes in drawers (React portals) would otherwise bubble up here. */
-function useSwipe(setScreen: (f: (cur: Screen) => Screen) => void) {
+function useSwipe(screen: Screen, setScreen: (s: Screen) => void) {
+  const current = useRef(screen)
+  useEffect(() => { current.current = screen }, [screen])
   return useCallback((el: HTMLElement | null) => {
     if (!el) return
     let from: { x: number; y: number } | null = null
+    let dragging = false
+    const move = (x: number, ms = 0) => {
+      el.style.transition = ms ? `transform ${ms}ms ease-out, opacity ${ms}ms ease-out` : "none"
+      el.style.transform = x ? `translateX(${x}px)` : ""
+      el.style.opacity = x ? String(1 - Math.min(0.5, Math.abs(x) / innerWidth)) : ""
+    }
+    const neighbor = (dx: number) => SCREENS[SCREENS.indexOf(current.current) + (dx < 0 ? 1 : -1)]
     const start = (e: TouchEvent) => {
       const t = e.touches[0]
+      dragging = false
       // not from the screen's edges (the browser's own back/forward swipe), nor inside a text field
       from = e.touches.length === 1 && t.clientX > 24 && t.clientX < innerWidth - 24
         && !(e.target as Element).closest("input, textarea") ? { x: t.clientX, y: t.clientY } : null
     }
+    const drag = (e: TouchEvent) => {
+      if (!from) return
+      const dx = e.touches[0].clientX - from.x, dy = e.touches[0].clientY - from.y
+      if (!dragging) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return
+        if (Math.abs(dx) <= 2 * Math.abs(dy)) { from = null; return } // scrolling, not swiping
+        dragging = true
+      }
+      move(neighbor(dx) ? dx : dx / 4) // no screen that way: resist
+    }
     const end = (e: TouchEvent) => {
       if (!from) return
-      const dx = e.changedTouches[0].clientX - from.x, dy = e.changedTouches[0].clientY - from.y
+      const dx = e.changedTouches[0].clientX - from.x
+      const next = dragging && Math.abs(dx) > 60 ? neighbor(dx) : undefined
       from = null
-      if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) setScreen(cur => SCREENS[SCREENS.indexOf(cur) + (dx < 0 ? 1 : -1)] ?? cur)
+      if (!dragging) return
+      if (!next) { move(0, 200); return }
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) { move(0); setScreen(next); return }
+      const w = Math.sign(dx) * innerWidth
+      move(w, 150)
+      setTimeout(() => {
+        flushSync(() => setScreen(next))
+        move(-w / 3) // the next screen comes in from the other side
+        el.getBoundingClientRect() // apply that before animating from it
+        move(0, 200)
+      }, 150)
     }
     el.addEventListener("touchstart", start, { passive: true })
+    el.addEventListener("touchmove", drag, { passive: true })
     el.addEventListener("touchend", end, { passive: true })
-    return () => { el.removeEventListener("touchstart", start); el.removeEventListener("touchend", end) }
+    el.addEventListener("touchcancel", end, { passive: true })
+    return () => {
+      el.removeEventListener("touchstart", start); el.removeEventListener("touchmove", drag)
+      el.removeEventListener("touchend", end); el.removeEventListener("touchcancel", end)
+    }
   }, [setScreen])
 }
 
@@ -85,7 +123,7 @@ export default function App() {
     openLink(l)
   }, [s.authed])
 
-  const swipe = useSwipe(setScreen)
+  const swipe = useSwipe(screen, setScreen)
 
   if (s.authed === null) return null
   if (!s.authed) return <><Login onLogin={s.reload} /><Toaster position="top-center" /></>
@@ -99,7 +137,7 @@ export default function App() {
   const logout = () => act(api("POST", "/logout")).then(() => s.setAuthed(false))
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-2xl flex-col lg:max-w-none lg:flex-row">
+    <div className="mx-auto flex min-h-dvh max-w-2xl flex-col overflow-x-clip lg:max-w-none lg:flex-row">
       <Sidebar s={s} tabs={tabs} screen={screen} setScreen={setScreen} logout={logout}
         openConsole={n => setConsoleAt({ network: n })} />
 
