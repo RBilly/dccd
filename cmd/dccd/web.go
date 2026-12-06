@@ -271,6 +271,15 @@ func (a *app) addDownloads(w http.ResponseWriter, r *http.Request) {
 	}
 	if added > 0 {
 		a.rememberChannel(body.Network, body.Channel)
+		// Asking for a pack is asking to connect: right away, not once a download slot
+		// frees up, and even to a network that was disconnected by hand.
+		a.mu.Lock()
+		if i := slices.IndexFunc(a.networks, func(n irc.Network) bool { return n.Name == body.Network }); i >= 0 && a.networks[i].Disabled {
+			a.networks[i].Disabled = false
+			a.dirty.Store(true)
+		}
+		a.mu.Unlock()
+		a.wake(body.Network)
 	}
 	writeJSON(w, map[string]any{"Added": added, "Errors": errs})
 }

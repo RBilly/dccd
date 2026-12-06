@@ -79,7 +79,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 
 const LOG_LINES = 300
 
-/** Full app state, kept live over SSE. speeds are bytes/s estimated from progress events. */
+/** Full app state, kept live over SSE. speeds are bytes/s, sent by the server every 5 s. */
 export function useDccd() {
   const [downloads, setDownloads] = useState<Map<number, Download>>(new Map())
   const [networks, setNetworks] = useState<Network[]>([])
@@ -91,7 +91,6 @@ export function useDccd() {
   const [free, setFree] = useState<number>() // bytes free in the download folder
   const [authed, setAuthed] = useState<boolean | null>(null)
   const [live, setLive] = useState(false)
-  const last = useRef<Record<number, { t: number; r: number }>>({})
   const finished = useRef(new Set<number>()) // done downloads already notified or loaded as done
 
   const load = useCallback(async () => {
@@ -137,7 +136,7 @@ export function useDccd() {
       const { kind, data } = JSON.parse(ev.data)
       if (kind === "download") {
         const d = data as Download
-        trackSpeed(d)
+        if (d.State !== "transferring") setSpeeds(s => { const { [d.ID]: _, ...rest } = s; return rest })
         if (d.State === "done" && !finished.current.has(d.ID)) {
           finished.current.add(d.ID)
           notifyDone(d)
@@ -148,6 +147,10 @@ export function useDccd() {
           else next.set(d.ID, d)
           return next
         })
+      } else if (kind === "speeds") {
+        // Measured by the server every 5 s (the same samples as the details chart): event timing
+        // in the browser is too bursty to measure from (proxies buffer, phones throttle).
+        setSpeeds(data)
       } else if (kind === "log") {
         const { Key: net, Entry } = data as { Key: string; Entry: LogEntry }
         setLogs(prev => ({ ...prev, [net]: [...(prev[net] ?? []), Entry].slice(-LOG_LINES) }))
@@ -157,20 +160,6 @@ export function useDccd() {
     }
     return () => es.close()
   }, [authed, load, stream])
-
-  function trackSpeed(d: Download) {
-    const now = Date.now(), p = last.current[d.ID]
-    if (d.State !== "transferring") {
-      delete last.current[d.ID]
-      setSpeeds(s => { const { [d.ID]: _, ...rest } = s; return rest })
-      return
-    }
-    last.current[d.ID] = { t: now, r: d.Received }
-    if (p && now > p.t && d.Received >= p.r) {
-      const inst = (d.Received - p.r) * 1000 / (now - p.t)
-      setSpeeds(s => ({ ...s, [d.ID]: s[d.ID] ? 0.7 * s[d.ID] + 0.3 * inst : inst }))
-    }
-  }
 
   return { downloads: [...downloads.values()], networks, logs, settings, downloadDir, version, speeds, free, authed, setAuthed, live, reload: load }
 }

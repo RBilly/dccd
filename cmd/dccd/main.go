@@ -465,14 +465,16 @@ func writable(dir string) error {
 const speedEvery, speedSamples = 5 * time.Second, 120 // 10 minutes of history per transfer
 
 // sampleSpeeds records each running transfer's speed since the last call (every
-// speedEvery), for the chart in a download's details. Transfers that stopped lose theirs.
+// speedEvery), for the chart in a download's details, and sends the latest to the page
+// as each transfer's live speed. Transfers that stopped lose theirs.
 func (a *app) sampleSpeeds() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.speeds == nil {
 		a.speeds, a.received = map[int][]int64{}, map[int]int64{}
 	}
-	running := map[int]bool{}
+	running, latest := map[int]bool{}, map[int]int64{}
+	defer func() { a.hub.publish("speeds", latest) }() // sent even when empty: a heartbeat for proxies too
 	for _, d := range a.q.List() {
 		if d.State != queue.Transferring {
 			continue
@@ -481,6 +483,7 @@ func (a *app) sampleSpeeds() {
 		if prev, ok := a.received[d.ID]; ok && d.Received >= prev {
 			s := append(a.speeds[d.ID], (d.Received-prev)*int64(time.Second)/int64(speedEvery))
 			a.speeds[d.ID] = s[max(0, len(s)-speedSamples):]
+			latest[d.ID] = s[len(s)-1]
 		}
 		a.received[d.ID] = d.Received
 	}

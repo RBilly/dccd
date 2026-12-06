@@ -56,7 +56,7 @@ export function DownloadsScreen({ s, logout }: { s: Dccd; logout: () => void }) 
             <span aria-label={`${running} running`} className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-emerald-600 text-[11px] font-semibold text-white tabular-nums ring-2 ring-background">{running}</span>
           )}
         </div>
-        {history.some(v => v > 0) ? (
+        {running > 0 || history.some(v => v > 0) ? (
           // phone: speed above the line; desktop: line then speed, ending at the middle of the card
           <div className="min-w-0 flex-1 lg:flex lg:w-[calc(50%-3.25rem)] lg:flex-none lg:flex-row-reverse lg:items-center lg:gap-2">
             <div className="text-sm font-medium tabular-nums lg:shrink-0">{running ? `${size(total)}/s` : "Idle"}</div>

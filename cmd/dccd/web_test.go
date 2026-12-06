@@ -76,6 +76,12 @@ func TestServerEndToEnd(t *testing.T) {
 	if n := a.networks[1]; n.SASLPass != "s3cret" || n.NickServPass != "" {
 		t.Errorf("after edit: SASLPass %q (want kept), NickServPass %q (want cleared: not the login method)", n.SASLPass, n.NickServPass)
 	}
+	// Queuing a pack on a network disconnected by hand connects it again.
+	do("POST", "/api/downloads", `{"Network":"acct","Lines":"/msg Bot xdcc send #9"}`)
+	if a.networks[1].Disabled || a.irc.Client("acct") == nil {
+		t.Errorf("network not reconnected for a new pack: disabled %t", a.networks[1].Disabled)
+	}
+	do("POST", "/api/downloads/1/remove", "")
 	do("DELETE", "/api/networks/acct", "")
 	if r := do("PUT", "/api/networks/bad", `{"Host":"","Nick":"me"}`); r.StatusCode != 400 {
 		t.Errorf("invalid network accepted: %d", r.StatusCode)
@@ -89,7 +95,7 @@ func TestServerEndToEnd(t *testing.T) {
 	if r := do("POST", "/api/downloads/1/cancel", "", "Origin", "https://evil.example"); r.StatusCode != 403 {
 		t.Errorf("cross-origin write allowed: %d", r.StatusCode)
 	}
-	if r := do("POST", "/api/downloads/2/remove", ""); r.StatusCode != 200 {
+	if r := do("POST", "/api/downloads/3/remove", ""); r.StatusCode != 200 {
 		t.Errorf("remove: %d", r.StatusCode)
 	}
 

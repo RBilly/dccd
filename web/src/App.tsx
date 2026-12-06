@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
 import { Download as DownloadIcon, LogOut, Search as SearchIcon, Server, Settings as SettingsIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -16,7 +16,32 @@ import { ConsolePanel, type ConsoleAt } from "@/components/console"
 import { SettingsScreen } from "@/components/settings"
 import { SearchScreen } from "@/components/search"
 
-type Screen = "downloads" | "search" | "networks" | "settings"
+const SCREENS = ["downloads", "search", "networks", "settings"] as const // bottom bar order
+type Screen = typeof SCREENS[number]
+
+/** Phone: a sideways swipe on a screen moves to the next or previous one, in bottom bar order.
+ *  Native listeners on purpose: swipes in drawers (React portals) would otherwise bubble up here. */
+function useSwipe(setScreen: (f: (cur: Screen) => Screen) => void) {
+  return useCallback((el: HTMLElement | null) => {
+    if (!el) return
+    let from: { x: number; y: number } | null = null
+    const start = (e: TouchEvent) => {
+      const t = e.touches[0]
+      // not from the screen's edges (the browser's own back/forward swipe), nor inside a text field
+      from = e.touches.length === 1 && t.clientX > 24 && t.clientX < innerWidth - 24
+        && !(e.target as Element).closest("input, textarea") ? { x: t.clientX, y: t.clientY } : null
+    }
+    const end = (e: TouchEvent) => {
+      if (!from) return
+      const dx = e.changedTouches[0].clientX - from.x, dy = e.changedTouches[0].clientY - from.y
+      from = null
+      if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) setScreen(cur => SCREENS[SCREENS.indexOf(cur) + (dx < 0 ? 1 : -1)] ?? cur)
+    }
+    el.addEventListener("touchstart", start, { passive: true })
+    el.addEventListener("touchend", end, { passive: true })
+    return () => { el.removeEventListener("touchstart", start); el.removeEventListener("touchend", end) }
+  }, [setScreen])
+}
 
 export default function App() {
   const s = useDccd()
@@ -60,6 +85,8 @@ export default function App() {
     openLink(l)
   }, [s.authed])
 
+  const swipe = useSwipe(setScreen)
+
   if (s.authed === null) return null
   if (!s.authed) return <><Login onLogin={s.reload} /><Toaster position="top-center" /></>
 
@@ -76,12 +103,13 @@ export default function App() {
       <Sidebar s={s} tabs={tabs} screen={screen} setScreen={setScreen} logout={logout}
         openConsole={n => setConsoleAt({ network: n })} />
 
-      <main className="min-w-0 flex-1 pb-20 lg:pb-0">
+      <main ref={swipe} className="min-w-0 flex-1 pb-20 lg:pb-0">
         {screen === "downloads" && <DownloadsScreen s={s} logout={logout} />}
         {screen === "networks" && <NetworksScreen s={s}
           openConsole={(network, channel) => setConsoleAt({ network, channel })} onLink={openLink} />}
         {screen === "settings" && <SettingsScreen s={s} />}
-        {screen === "search" && <SearchScreen s={s} />}
+        {/* kept mounted: the search and its results survive switching screens (not logging out or reloading) */}
+        <div hidden={screen !== "search"}><SearchScreen s={s} /></div>
       </main>
 
       {/* phone: bottom bar */}
