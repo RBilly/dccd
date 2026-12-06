@@ -41,11 +41,6 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=ref,event=branch
             type=sha,format=short
-      # Shown in Settings: "1.2.3" for a release tag, else the branch and commit ("main-0edc1dc").
-      - name: Version
-        run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${{ steps.meta.outputs.version }}"; else v="$GITHUB_REF_NAME-${GITHUB_SHA::7}"; fi
-          echo "VERSION=$v" >> "$GITHUB_ENV"
       # The Dockerfile cross-compiles and the final image only copies files,
       # so arm64 builds without emulation.
       - uses: docker/build-push-action@v7
@@ -53,7 +48,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: VERSION=${{ env.VERSION }}
+          build-args: VERSION=${{ steps.meta.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
