@@ -14,8 +14,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+// ackFlush bounds the wait for the final ack once the file is complete.
+var ackFlush = 5 * time.Second
 
 // Offer is a parsed CTCP "DCC SEND".
 type Offer struct {
@@ -148,11 +152,29 @@ func Download(ctx context.Context, o Offer, dir string, offset int64, stall time
 	defer conn.Close()
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
 
+	// Acks go out from their own goroutine, latest position only. Written inline,
+	// they pile up unread at senders that ignore them until conn.Write blocks
+	// and the transfer crawls at one read per stall timeout.
+	// No write deadline: one expiring mid-ack would desync every later ack.
+	// The writer ends when acks is closed or conn.Close unblocks it.
+	acks, flushed := make(chan uint32, 1), make(chan struct{})
+	closeAcks := sync.OnceFunc(func() { close(acks) })
+	defer closeAcks()
+	go func() {
+		defer close(flushed)
+		ack := make([]byte, 4)
+		for v := range acks {
+			binary.BigEndian.PutUint32(ack, v)
+			if _, err := conn.Write(ack); err != nil {
+				return
+			}
+		}
+	}()
+
 	got := offset
 	buf := make([]byte, 64<<10)
-	ack := make([]byte, 4)
 	for o.Size == 0 || got < o.Size {
-		conn.SetDeadline(time.Now().Add(stall))
+		conn.SetReadDeadline(time.Now().Add(stall))
 		n, rerr := conn.Read(buf)
 		if n > 0 {
 			if o.Size > 0 && got+int64(n) > o.Size {
@@ -163,8 +185,11 @@ func Download(ctx context.Context, o Offer, dir string, offset int64, stall time
 			}
 			got += int64(n)
 			// ponytail: 32-bit acks wrap past 4 GiB; that is the convention bots expect.
-			binary.BigEndian.PutUint32(ack, uint32(got))
-			conn.Write(ack) // best effort: many senders ignore acks
+			select { // replace an ack the writer hasn't taken yet: only the latest matters
+			case <-acks:
+			default:
+			}
+			acks <- uint32(got) // never blocks: this loop is the only sender
 			if progress != nil {
 				progress(got)
 			}
@@ -178,6 +203,11 @@ func Download(ctx context.Context, o Offer, dir string, offset int64, stall time
 			}
 			return "", fmt.Errorf("dcc: %d/%d bytes: %w", got, o.Size, rerr)
 		}
+	}
+	closeAcks()
+	select { // let the final ack out: some senders wait for it before closing their end
+	case <-flushed:
+	case <-time.After(ackFlush):
 	}
 	if err := f.Close(); err != nil {
 		return "", err
